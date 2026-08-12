@@ -55,7 +55,7 @@
     "rimraf": "^3.0.2",
     "rollup": "^3.3.0",
     "typedoc": "^0.25.13",
-    "typescript": "^5.3.3"
+    "typescript": "^5.4.0"
   },
   "overrides": {
     "minimatch@>=10": "11.0.1"

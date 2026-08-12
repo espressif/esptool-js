@@ -5,6 +5,7 @@
     "declaration": true,
     "allowSyntheticDefaultImports": true,
     "outDir": "./lib",
+    "rootDir": "./src",
     "moduleResolution": "bundler",
     "noUnusedLocals": true,
     "noFallthroughCasesInSwitch": true,
