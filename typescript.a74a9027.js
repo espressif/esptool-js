@@ -179,8 +179,8 @@ class $48c7f21169d49005$export$b7173f2d596cb720 extends (0, $3KHBw.ROM) {
         this.SPI_USR_OFFS = 0x1c;
         this.SPI_USR1_OFFS = 0x20;
         this.SPI_USR2_OFFS = 0x24;
-        this.SPI_MOSI_DLEN_OFFS = 0; // not in esp8266
-        this.SPI_MISO_DLEN_OFFS = 0; // not in esp8266
+        this.SPI_MOSI_DLEN_OFFS = undefined; // not in esp8266
+        this.SPI_MISO_DLEN_OFFS = undefined; // not in esp8266
         this.SPI_W0_OFFS = 0x40;
         this.getChipFeatures = async (loader)=>{
             const features = [
@@ -8263,7 +8263,7 @@ function $216eff205ef04904$export$e772c8ff12451969(ms) {
      * @param {boolean} rts requestToSend (RTS) signal boolean state
      * @param {boolean} breakSignal break signal boolean state
      */ async setSignals(dtr, rts, breakSignal) {
-        if (dtr) this._DTR_state = dtr;
+        if (dtr !== undefined) this._DTR_state = dtr;
         await this.device.setSignals({
             dataTerminalReady: dtr,
             requestToSend: rts,
@@ -8375,7 +8375,11 @@ class $c7981c93d06fe700$export$529f1679a228f28a {
         this.transport = transport;
     }
     async reset() {
+        if (typeof this.transport.setDTR === "function") await this.transport.setDTR(false); // IO0->HIGH
+        await this.transport.setRTS(true); // EN->LOW
         if (this.usingUsbOtg) {
+            // Give the chip some time to come out of reset,
+            // to be able to handle further DTR/RTS transitions
             await $c7981c93d06fe700$var$sleep(200);
             await this.transport.setRTS(false);
             await $c7981c93d06fe700$var$sleep(200);
@@ -11251,10 +11255,13 @@ class $b9be20b2c9078c9b$export$b0f7a6c745790308 {
         const SPI_USR1_REG = base + this.chip.SPI_USR1_OFFS;
         const SPI_USR2_REG = base + this.chip.SPI_USR2_OFFS;
         const SPI_W0_REG = base + this.chip.SPI_W0_OFFS;
+        const mosiDlenOffs = this.chip.SPI_MOSI_DLEN_OFFS;
+        const misoDlenOffs = this.chip.SPI_MISO_DLEN_OFFS;
         let setDataLengths;
-        if (this.chip.SPI_MOSI_DLEN_OFFS != null) setDataLengths = async (mosiBits, misoBits)=>{
-            const SPI_MOSI_DLEN_REG = base + this.chip.SPI_MOSI_DLEN_OFFS;
-            const SPI_MISO_DLEN_REG = base + this.chip.SPI_MISO_DLEN_OFFS;
+        // ESP8266 leaves these unset (esptool.py uses None) and encodes lengths in SPI_USR1.
+        if (mosiDlenOffs != null && misoDlenOffs != null) setDataLengths = async (mosiBits, misoBits)=>{
+            const SPI_MOSI_DLEN_REG = base + mosiDlenOffs;
+            const SPI_MISO_DLEN_REG = base + misoDlenOffs;
             if (mosiBits > 0) await this.writeReg(SPI_MOSI_DLEN_REG, mosiBits - 1);
             if (misoBits > 0) await this.writeReg(SPI_MISO_DLEN_REG, misoBits - 1);
             let flags = 0;
@@ -13365,4 +13372,4 @@ $382e02c9bbd5d50b$var$programButton.onclick = async ()=>{
 $382e02c9bbd5d50b$var$addFileButton.onclick(undefined);
 
 
-//# sourceMappingURL=typescript.e1370194.js.map
+//# sourceMappingURL=typescript.a74a9027.js.map
