@@ -148,7 +148,13 @@ export class HardReset implements ResetStrategy {
   }
 
   async reset() {
+    if (typeof this.transport.setDTR === "function") {
+      await this.transport.setDTR(false); // IO0->HIGH
+    }
+    await this.transport.setRTS(true); // EN->LOW
     if (this.usingUsbOtg) {
+      // Give the chip some time to come out of reset,
+      // to be able to handle further DTR/RTS transitions
       await sleep(200);
       await this.transport.setRTS(false);
       await sleep(200);
