@@ -1,15 +1,17 @@
 import type { EspDevice } from "../wasm/bindings.js";
-import { checkResult } from "../wasm/bindings.js";
-import { FLASH_BLOCK_SIZE } from "./writeFlash.js";
+import { checkResult, session } from "../wasm/bindings.js";
 
 export type ReadFlashOptions = {
+  /**
+   * Split the read so progress can be reported. Omit it to pass the whole
+   * region in one call; esp-serial-flasher chunks internally.
+   */
   chunkSize?: number;
   onProgress?: (percent: number, bytesRead: number, totalBytes: number) => void;
 };
 
 /**
  * Read flash memory into a Uint8Array.
- * Reads in chunks so progress can be reported for large regions.
  * @param esp
  * @param address
  * @param length
@@ -21,22 +23,19 @@ export async function readFlash(
   length: number,
   options: ReadFlashOptions = {},
 ): Promise<Uint8Array> {
-  const chunkSize = options.chunkSize ?? FLASH_BLOCK_SIZE;
+  const { module, exports, scratch, loader } = session(esp);
+  const chunkSize = options.chunkSize && options.chunkSize > 0 ? options.chunkSize : length;
   const out = new Uint8Array(length);
+  const staging = scratch.payloadBuffer(Math.max(chunkSize, 1));
   let offset = 0;
 
   while (offset < length) {
     const n = Math.min(chunkSize, length - offset);
-    const ptr = esp.module._malloc(n);
-    try {
-      checkResult(
-        await esp.bindings.flashRead(ptr, address + offset, n),
-        `readFlash @ 0x${(address + offset).toString(16)}`,
-      );
-      out.set(esp.module.HEAPU8.subarray(ptr, ptr + n), offset);
-    } finally {
-      esp.module._free(ptr);
-    }
+    checkResult(
+      await exports.flashRead(loader, staging, address + offset, n),
+      `readFlash @ 0x${(address + offset).toString(16)}`,
+    );
+    out.set(module.HEAPU8.subarray(staging, staging + n), offset);
     offset += n;
     if (options.onProgress && length > 0) {
       options.onProgress((offset / length) * 100, offset, length);

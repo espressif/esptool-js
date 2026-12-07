@@ -1,5 +1,5 @@
 import type { EspDevice } from "../wasm/bindings.js";
-import { TargetChip } from "../wasm/bindings.js";
+import { TargetChip, session, sessionLog } from "../wasm/bindings.js";
 import { getTarget } from "./getTarget.js";
 import { getSecurityInfo } from "./getSecurityInfo.js";
 import { readMac } from "./readMac.js";
@@ -16,7 +16,11 @@ export interface ChipInfo {
   secureDownloadMode?: boolean;
 }
 
-/** GET_SECURITY_INFO exists from ESP32-S2 onward. */
+/**
+ * GET_SECURITY_INFO is not implemented on ESP8266 or the original ESP32.
+ * esp_loader_get_security_info() still sends the command and waits out a
+ * timeout, which can desync the link, so those two targets skip the call.
+ */
 const CHIPS_WITHOUT_SECURITY_INFO: readonly TargetChip[] = [TargetChip.Esp8266, TargetChip.Esp32];
 const chipInfoCache = new WeakMap<EspDevice, ChipInfo>();
 
@@ -52,8 +56,8 @@ export function formatChipInfo(info: ChipInfo): string {
 }
 
 function recoverAfterReadFailure(esp: EspDevice, field: string): void {
-  esp.transport.clearSerialBuffer();
-  esp.module.__log?.(`[W] Unable to read chip ${field}; continuing with partial info`);
+  session(esp).transport.clearRx();
+  sessionLog(esp)?.(`[W] Unable to read chip ${field}; continuing with partial info`);
 }
 
 async function readChipMac(esp: EspDevice, rom: ROM, chip: TargetChip): Promise<Uint8Array> {
@@ -78,10 +82,6 @@ export async function getChipInfo(esp: EspDevice): Promise<ChipInfo> {
   if (cached) {
     return cached;
   }
-  if (esp.connectionMode === "stub") {
-    throw new Error("Detailed chip info must be read in ROM mode before uploading the stub");
-  }
-
   const chip = await getTarget(esp);
   const rom = getRom(chip);
 

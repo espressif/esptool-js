@@ -26,6 +26,7 @@ const lblConsoleFor = document.getElementById("lblConsoleFor") as HTMLLabelEleme
 import {
   Transport,
   connectEsp,
+  disconnectEsp,
   writeFlash,
   detectFlashSize,
   eraseFlash,
@@ -182,10 +183,18 @@ function onConsoleRx(chunk: Uint8Array) {
   }
 }
 
+let detachConsoleListener: (() => void) | null = null;
+
 function attachConsoleListener() {
   if (!transport) return;
-  transport.setSerialBufferOwner(null);
-  transport.setRxListener(onConsoleRx);
+  detachConsoleListener?.();
+  transport.setRxSink(null);
+  detachConsoleListener = transport.addRxObserver(onConsoleRx);
+}
+
+function detachConsole() {
+  detachConsoleListener?.();
+  detachConsoleListener = null;
 }
 
 async function setupDeviceLostCallback() {
@@ -343,6 +352,14 @@ eraseButton.onclick = async () => {
 };
 
 disconnectButton.onclick = async () => {
+  if (esp) {
+    try {
+      await disconnectEsp(esp);
+    } catch {
+      // session may already be gone
+    }
+    esp = undefined;
+  }
   if (transport) {
     await transport.close();
   }
@@ -400,10 +417,17 @@ consoleStartButton.onclick = async () => {
     }
 
     // End any flasher session before monitoring.
-    esp = undefined;
+    if (esp) {
+      try {
+        await disconnectEsp(esp);
+      } catch {
+        // session may already be gone
+      }
+      esp = undefined;
+    }
+    detachConsole();
     if (transport) {
-      transport.setRxListener(null);
-      transport.setSerialBufferOwner(null);
+      transport.setRxSink(null);
       try {
         await transport.close();
       } catch {
@@ -450,8 +474,8 @@ consoleStartButton.onclick = async () => {
 consoleStopButton.onclick = async () => {
   isConsoleClosed = true;
   isReconnecting = false;
+  detachConsole();
   if (transport) {
-    transport.setRxListener(null);
     await transport.close();
   }
   if (consoleLineBuffer.length > 0) {

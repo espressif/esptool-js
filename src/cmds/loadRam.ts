@@ -1,12 +1,13 @@
 import type { EspDevice } from "../wasm/bindings.js";
-import { checkResult } from "../wasm/bindings.js";
-import { FLASH_BLOCK_SIZE } from "./writeFlash.js";
+import { checkResult, session } from "../wasm/bindings.js";
+
+/** Maximum MEM_DATA block. Matches ESP_RAM_BLOCK in esp-serial-flasher. */
+const RAM_BLOCK_SIZE = 0x1800;
 
 export type LoadRamOptions = {
   address: number;
   data: Uint8Array;
   entrypoint: number;
-  blockSize?: number;
   onProgress?: (percent: number, bytesWritten: number, totalBytes: number) => void;
 };
 
@@ -17,29 +18,23 @@ export type LoadRamOptions = {
  * @param options
  */
 export async function loadRam(esp: EspDevice, options: LoadRamOptions): Promise<void> {
+  const { module, exports, scratch, loader } = session(esp);
   const { address, data, entrypoint } = options;
-  const blockSize = options.blockSize ?? FLASH_BLOCK_SIZE;
   const size = data.length;
+  const blockSize = RAM_BLOCK_SIZE;
+  const staging = scratch.payloadBuffer(Math.min(blockSize, Math.max(size, 1)));
 
-  checkResult(await esp.bindings.memStart(address, size, blockSize), "loadRam start");
+  checkResult(await exports.memStart(loader, { offset: address, size, blockSize }), "loadRam start");
 
-  const totalBlocks = Math.ceil(size / blockSize);
-  for (let blockIndex = 0; blockIndex < totalBlocks; blockIndex++) {
-    const offset = blockIndex * blockSize;
+  for (let offset = 0; offset < size; offset += blockSize) {
     const currentBlockSize = Math.min(blockSize, size - offset);
-    const block = data.subarray(offset, offset + currentBlockSize);
-    const ptr = esp.module._malloc(currentBlockSize);
-    try {
-      esp.module.HEAPU8.set(block, ptr);
-      checkResult(await esp.bindings.memWrite(ptr, currentBlockSize), `loadRam block ${blockIndex}`);
-    } finally {
-      esp.module._free(ptr);
-    }
+    module.HEAPU8.set(data.subarray(offset, offset + currentBlockSize), staging);
+    checkResult(await exports.memWrite(loader, staging, currentBlockSize), `loadRam @ +${offset}`);
     if (options.onProgress && size > 0) {
-      const written = Math.min((blockIndex + 1) * blockSize, size);
+      const written = offset + currentBlockSize;
       options.onProgress((written / size) * 100, written, size);
     }
   }
 
-  checkResult(await esp.bindings.memFinish(entrypoint), "loadRam finish");
+  checkResult(await exports.memFinish(loader, entrypoint), "loadRam finish");
 }

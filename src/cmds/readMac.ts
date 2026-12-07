@@ -1,16 +1,14 @@
 import type { EspDevice } from "../wasm/bindings.js";
-import { checkResult } from "../wasm/bindings.js";
+import { checkResult, session } from "../wasm/bindings.js";
 
 /**
- * Read the chip MAC address (6 bytes).
+ * Read the 6-byte MAC via esp_loader_read_mac.
+ * ESP8266 is rejected by the library; use the chip eFuse reader for that target.
  * @param esp
  */
 export async function readMac(esp: EspDevice): Promise<Uint8Array> {
-  const ptr = esp.module._malloc(6);
-  try {
-    checkResult(await esp.bindings.readMac(ptr), "readMac");
-    return esp.module.HEAPU8.slice(ptr, ptr + 6);
-  } finally {
-    esp.module._free(ptr);
-  }
+  const { module, exports, scratch, loader } = session(esp);
+  const ptr = scratch.payloadBuffer(6);
+  checkResult(await exports.readMac(loader, ptr), "readMac");
+  return module.HEAPU8.slice(ptr, ptr + 6);
 }

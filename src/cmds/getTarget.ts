@@ -1,9 +1,12 @@
-import type { EspDevice, TargetChip } from "../wasm/bindings.js";
+import type { EspDevice } from "../wasm/bindings.js";
+import { session } from "../wasm/bindings.js";
+import { TargetChip } from "../wasm/bindings.js";
 
 /**
- * Return the connected chip type.
+ * Detected target chip.
  * @param esp
  */
 export async function getTarget(esp: EspDevice): Promise<TargetChip> {
-  return (await esp.bindings.getTarget()) as TargetChip;
+  const { exports, loader } = session(esp);
+  return (await exports.getTarget(loader)) as TargetChip;
 }

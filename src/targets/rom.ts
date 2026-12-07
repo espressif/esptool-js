@@ -1,4 +1,5 @@
 import type { EspDevice } from "../wasm/bindings.js";
+import { session } from "../wasm/bindings.js";
 import { readRegister } from "../cmds/registers.js";
 
 /**
@@ -22,7 +23,7 @@ export abstract class ROM {
    */
   protected async measureCrystalFreq(esp: EspDevice, include48 = false): Promise<number> {
     const uartDiv = (await this.readReg(esp, this.UART_CLKDIV_REG)) & this.UART_CLKDIV_MASK;
-    const etsXtal = (esp.transport.baudrate * uartDiv) / 1e6 / this.XTAL_CLK_DIVIDER;
+    const etsXtal = (session(esp).transport.baudrate * uartDiv) / 1e6 / this.XTAL_CLK_DIVIDER;
     let normXtal: number;
     if (include48 && etsXtal > 45) {
       normXtal = 48;

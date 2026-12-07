@@ -1,17 +1,13 @@
 import type { EspDevice } from "../wasm/bindings.js";
-import { checkResult } from "../wasm/bindings.js";
+import { checkResult, session } from "../wasm/bindings.js";
 
 /**
- * Detect attached SPI flash size in bytes.
+ * Detect SPI flash size in bytes.
  * Device must already be connected (connectEsp).
  * @param esp
  */
 export async function detectFlashSize(esp: EspDevice): Promise<number> {
-  const ptr = esp.module._malloc(4);
-  try {
-    checkResult(await esp.bindings.flashDetectSize(ptr), "detectFlashSize");
-    return esp.module.getValue(ptr, "i32") >>> 0;
-  } finally {
-    esp.module._free(ptr);
-  }
+  const { module, exports, scratch, loader } = session(esp);
+  checkResult(await exports.flashDetectSize(loader, scratch.u32), "detectFlashSize");
+  return module.getValue(scratch.u32, "i32") >>> 0;
 }

@@ -9,9 +9,10 @@ and the [Web Serial API](https://wicg.github.io/serial/). It works in Google Chr
 The public API follows the style of [esptool’s Python module API](https://docs.espressif.com/projects/esptool/en/latest/esp32/esptool/scripting.html)
 (`connectEsp`, `writeFlash`, `eraseFlash`, `readFlash`, `loadRam`, …).
 
-The WASM layer exposes the full UART-relevant [`esp_loader_*`](https://github.com/espressif/esp-serial-flasher)
-surface (flash erase/read/deflate, RAM download, MAC, registers, security info, reset, connect variants).
-Image tooling (`elf2image`, `mergeBin`) remains out of scope for now.
+The package calls [`esp-serial-flasher`](https://github.com/espressif/esp-serial-flasher) for the UART
+protocol (flash erase/read/deflate, RAM download, MAC, registers, security info, reset, connect).
+Image tooling (`elf2image`, `mergeBin`) remains out of scope for now. `TargetChip` and `EspLoaderError`
+are generated from the public C headers (`npm run generate:esp-api`).
 
 ## Installation
 
@@ -30,7 +31,7 @@ yarn add esptool-js
 ## How to use
 
 ```typescript
-import { Transport, connectEsp, writeFlash, detectFlashSize } from "esptool-js";
+import { Transport, connectEsp, disconnectEsp, writeFlash, detectFlashSize } from "esptool-js";
 
 const transport = await Transport.requestPort();
 await transport.open(115200);
@@ -43,6 +44,7 @@ await writeFlash(esp, [{ address: 0x10000, data: firmwareBytes }], {
   onProgress: (pct) => console.log(`${pct.toFixed(1)}%`),
 });
 
+await disconnectEsp(esp);
 await transport.close();
 ```
 
@@ -60,8 +62,8 @@ available to the browser (or pass `factory` / `wasmUrl` into `connectEsp`).
 ```bash
 git clone https://github.com/emscripten-core/emsdk.git ~/emsdk
 cd ~/emsdk
-./emsdk install latest
-./emsdk activate latest
+./emsdk install 6.0.6
+./emsdk activate 6.0.6
 source ./emsdk_env.sh
 
 # In the esptool-js repo:
@@ -104,8 +106,8 @@ Open http://localhost:1234 in Chrome or Edge (Web Serial requires HTTPS or local
 
 | Export | Role |
 |---|---|
-| `Transport` | Web Serial open/close, RX buffer, baud reconfigure |
-| `connectEsp` | Connect (stub / ROM / secure download) + optional baud raise |
+| `Transport` | Web Serial open/close, RX queue, baud reconfigure, USB-JTAG reacquire |
+| `connectEsp` / `disconnectEsp` | One connect (stub, ROM, or secure download) plus teardown |
 | `detectFlashSize` | SPI flash size in bytes |
 | `writeFlash` | Multi-image flash write (optional `compress` / `skipVerify`) |
 | `eraseFlash` / `eraseRegion` | Chip / region erase |
@@ -115,8 +117,7 @@ Open http://localhost:1234 in Chrome or Edge (Web Serial requires HTTPS or local
 | `readRegister` / `writeRegister` | Register access |
 | `loadRam` | RAM download + jump to entrypoint |
 | `resetChip` | Hard reset target |
-| `verifyFlash` | Verify region against known MD5 |
-| `flasherConnect` / `flasherFlashStart` / … | Thin 1:1 WASM wrappers |
+| `verifyFlash` | Verify a region against a 16-byte MD5 (sent as 32 hex characters) |
 
 ## License
 

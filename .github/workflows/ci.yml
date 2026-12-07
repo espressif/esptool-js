@@ -27,15 +27,19 @@ jobs:
         run: |
           git clone https://github.com/emscripten-core/emsdk.git $HOME/emsdk
           cd $HOME/emsdk
-          ./emsdk install latest
-          ./emsdk activate latest
+          ./emsdk install 6.0.6
+          ./emsdk activate 6.0.6
 
       - name: Install dependencies and build
         run: |
           source $HOME/emsdk/emsdk_env.sh
           npm ci
+          npm run generate:esp-api
           npm run build:wasm
           npm run build:js
+
+      - name: Check generated artifacts
+        run: git diff --exit-code -- src/generated native/generated wasm/esp_flasher.js wasm/esp_flasher.wasm
 
       - name: Run lint
         run: npm run lint
@@ -76,8 +80,8 @@ jobs:
         run: |
           git clone https://github.com/emscripten-core/emsdk.git $HOME/emsdk
           cd $HOME/emsdk
-          ./emsdk install latest
-          ./emsdk activate latest
+          ./emsdk install 6.0.6
+          ./emsdk activate 6.0.6
       - name: Build library
         run: |
           source $HOME/emsdk/emsdk_env.sh

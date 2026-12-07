@@ -1,89 +1,122 @@
+/**
+ * Session setup.
+ *
+ * Stub-or-not is one call, not a ROM connect followed by a second connect.
+ * connectionMode is assigned at the call site, so it cannot drift from C.
+ */
+
 import { Transport } from "../transport.js";
-import { EspDevice, FlasherBindings, createBindings, checkResult, LogFn } from "../wasm/bindings.js";
-import { bindTransport, loadWasmModule, LoadWasmOptions } from "../wasm/loader.js";
-import { getChipInfo } from "./getChipInfo.js";
+import { EspLoaderError, FlasherError } from "../wasm/bindings.js";
+import { EspDevice, Scratch, Session, checkResult, createExports, session } from "../wasm/bindings.js";
+import { attachPort, createWasmModule, CreateEspFlasherModule, LoadWasmOptions } from "../wasm/loader.js";
+
+/** ROM download baud. Every connect starts here regardless of the final rate. */
+const ROM_BAUDRATE = 115200;
+
+export type { CreateEspFlasherModule, LoadWasmOptions };
 
 export interface ConnectEspOptions extends LoadWasmOptions {
   transport: Transport;
-  /** Target baud after connect (default: keep 115200). */
+  /** Target baud after connect (default: stay at 115200). */
   baudrate?: number;
-  /**
-   * Open the transport at 115200 if the port is not already open.
-   * Default true.
-   */
+  /** Open the transport at 115200 if it is not already open. Default true. */
   openTransport?: boolean;
-  /**
-   * Upload and run the flasher stub after connect. Default true.
-   * Ignored when secureDownloadMode is set.
-   */
+  /** Upload and run the flasher stub. Default true. Ignored with secureDownloadMode. */
   stub?: boolean;
-  /**
-   * Connect in secure download mode with the given flash size (bytes).
-   * Mutually exclusive with stub ROM connect paths.
-   */
+  /** Connect in secure download mode with the given flash size (bytes). */
   secureDownloadMode?: { flashSize: number };
-  log?: LogFn;
 }
 
-/**
- * Connect to an ESP device over Web Serial via WASM esp-serial-flasher.
- * Mirrors esptool.cmds.connect_esp (+ optional stub / SDM).
- * @param options
- */
 export async function connectEsp(options: ConnectEspOptions): Promise<EspDevice> {
   const { transport, baudrate, openTransport = true, stub = true, secureDownloadMode, log } = options;
 
-  const module = await loadWasmModule({
-    wasmUrl: options.wasmUrl,
-    factory: options.factory,
-    log,
-  });
-  bindTransport(module, transport, log);
+  // One module per device: ASYNCIFY suspends one call per instance.
+  const module = await createWasmModule({ wasmUrl: options.wasmUrl, factory: options.factory, log });
+  const exports = createExports(module);
 
   if (openTransport && !transport.device.readable) {
-    await transport.open(115200);
-    bindTransport(module, transport, log);
+    await transport.open(ROM_BAUDRATE);
   }
 
-  module.serialBuffer = new Uint8Array(0);
-  const bindings: FlasherBindings = createBindings(module);
-  const esp: EspDevice = {
+  if (transport.baudrate !== ROM_BAUDRATE) {
+    log?.(`Resetting transport to ${ROM_BAUDRATE} baud before connect...`);
+    await transport.reconfigureBaud(ROM_BAUDRATE);
+  }
+
+  const attached = attachPort(module, exports, transport);
+  const loader = exports.sessionNew();
+  if (!loader) {
+    attached.detach();
+    throw new FlasherError(EspLoaderError.Fail, "flasher_session_new() returned NULL");
+  }
+
+  const scratch = new Scratch(module);
+
+  const esp: Session = {
     transport,
     module,
-    bindings,
-    connectionMode: secureDownloadMode ? "secure-download" : "rom",
+    exports,
+    scratch,
+    loader,
+    port: attached.port,
+    connectionMode: "rom",
+    released: false,
+    release(): void {
+      if (esp.released) {
+        return;
+      }
+      esp.released = true;
+      scratch.free();
+      exports.sessionDelete(loader);
+      attached.detach();
+    },
   };
 
-  if (secureDownloadMode) {
-    log?.("Connecting in secure download mode...");
-    checkResult(
-      await bindings.connectSecureDownload(secureDownloadMode.flashSize),
-      "connectEsp / flasher_connect_secure_download",
-    );
-  } else {
-    log?.("Connecting in ROM mode...");
-    checkResult(await bindings.connectRom(), "connectEsp / flasher_connect_rom");
+  try {
+    checkResult(await exports.initSerial(loader, attached.port), "esp_loader_init_serial");
 
-    if (stub) {
-      log?.("Reading chip info in ROM mode...");
-      try {
-        await getChipInfo(esp);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        log?.(`[W] Chip info unavailable before stub upload: ${message}`);
-        transport.clearSerialBuffer();
-      }
-
-      log?.("Reconnecting and uploading stub...");
-      checkResult(await bindings.connect(), "connectEsp / flasher_connect");
+    if (secureDownloadMode) {
+      log?.("Connecting in secure download mode...");
+      checkResult(
+        await exports.connectSecureDownloadMode(loader, secureDownloadMode.flashSize),
+        "esp_loader_connect_secure_download_mode",
+      );
+      esp.connectionMode = "secure-download";
+    } else if (stub) {
+      log?.("Connecting and uploading stub...");
+      checkResult(await exports.connectWithStub(loader), "esp_loader_connect_with_stub");
       esp.connectionMode = "stub";
+    } else {
+      log?.("Connecting in ROM mode...");
+      checkResult(await exports.connect(loader), "esp_loader_connect");
+      esp.connectionMode = "rom";
     }
-  }
 
-  if (baudrate && baudrate !== 115200) {
-    log?.(`Changing baud rate to ${baudrate}...`);
-    checkResult(await bindings.changeBaudrate(baudrate), "connectEsp / flasher_change_baudrate");
+    if (baudrate && baudrate !== ROM_BAUDRATE) {
+      log?.(`Changing baud rate to ${baudrate}...`);
+      checkResult(await exports.changeTransmissionRate(loader, baudrate), "esp_loader_change_transmission_rate");
+    }
+  } catch (error) {
+    esp.release();
+    throw error;
   }
 
   return esp;
+}
+
+/**
+ * Tear a session down: deinit the loader, then free everything this module owns.
+ * @param esp
+ */
+export async function disconnectEsp(esp: EspDevice): Promise<void> {
+  const internal = esp as Session;
+  if (internal.released) {
+    return;
+  }
+  const s = session(esp);
+  try {
+    await s.exports.deinit(s.loader);
+  } finally {
+    s.release();
+  }
 }

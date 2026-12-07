@@ -5,6 +5,14 @@
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
   "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "import": "./lib/index.js",
+      "default": "./lib/index.js"
+    }
+  },
   "files": [
     "lib",
     "bundle.js",
@@ -14,6 +22,7 @@
     "build": "npm run clean && npm run build:wasm && npm run build:js",
     "build:js": "rimraf lib bundle.js && tsc && rollup --config",
     "build:wasm": "bash scripts/build-wasm.sh",
+    "generate:esp-api": "node scripts/generate-esp-api.mjs",
     "clean": "rimraf lib bundle.js .parcel-cache esptool-js-*.tgz",
     "clean:wasm": "bash scripts/clean-wasm.sh",
     "format": "prettier --write \"src/**/*.ts\"",
@@ -21,7 +30,7 @@
     "lint": "eslint .",
     "lintAndFix": "eslint . --fix",
     "prepare": "npm run build:js",
-    "test": "echo \"Error: no test specified\"",
+    "test": "node --test test/*.test.mjs",
     "prepublishOnly": "npm run test && npm run lint"
   },
   "repository": {

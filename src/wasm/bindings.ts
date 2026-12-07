@@ -1,72 +1,41 @@
+/**
+ * Bindings to the WASM module.
+ *
+ * Companion to native/wasm_port.c. The split between the two files is by what
+ * each side is in a position to know:
+ *
+ *   - Calls taking only scalars bind straight to esp_loader_*.
+ *   - Calls needing a cfg struct filled go through a flasher_* wrapper, because
+ *     struct layout is C's business. No field offset appears in this file, so an
+ *     upstream layout change is a C compile error on a field name rather than a
+ *     silently misaligned flash parameter at runtime.
+ *   - Which call to make stays TypeScript's business. The wrappers carry no
+ *     policy: stub-or-ROM, baud sequencing and block sizes are decided in ops/.
+ *
+ * The loader and the cfg structs live in one C-side session from
+ * flasher_session_new(), so the library's _state (sequence numbers, the MD5
+ * context) survives start -> write* -> finish as it is meant to. Scratch holds
+ * only what JS itself needs: an out-parameter word and a reused payload buffer.
+ */
+
 import type { Transport } from "../transport.js";
-
-/** esp_loader error codes (esp_loader_error.h). */
-export enum EspLoaderError {
-  Success = 0,
-  Fail = 1,
-  Timeout = 2,
-  ImageSize = 3,
-  InvalidMd5 = 4,
-  InvalidParam = 5,
-  InvalidTarget = 6,
-  UnsupportedChip = 7,
-  UnsupportedFunc = 8,
-  InvalidResponse = 9,
-}
-
-/** Mirrors target_chip_t from esp_loader.h. */
-export enum TargetChip {
-  Esp8266 = 0,
-  Esp32 = 1,
-  Esp32S2 = 2,
-  Esp32C3 = 3,
-  Esp32S3 = 4,
-  Esp32C2 = 5,
-  Esp32C5 = 6,
-  Esp32H2 = 7,
-  Esp32C6 = 8,
-  Esp32P4 = 9,
-  Esp32C61 = 10,
-  Unknown = 11,
-}
-
-/** Packed size written by flasher_get_security_info. */
-export const SECURITY_INFO_SIZE = 20;
-
-/** Mirrors esp_loader_target_security_info_t (decoded from packed buffer). */
-export interface SecurityInfo {
-  targetChip: TargetChip;
-  ecoVersion: number;
-  secureBootEnabled: boolean;
-  secureBootAggressiveRevokeEnabled: boolean;
-  secureDownloadModeEnabled: boolean;
-  secureBootRevokedKeys: [boolean, boolean, boolean];
-  jtagSoftwareDisabled: boolean;
-  jtagHardwareDisabled: boolean;
-  usbDisabled: boolean;
-  flashEncryptionEnabled: boolean;
-  dcacheInUartDownloadDisabled: boolean;
-  icacheInUartDownloadDisabled: boolean;
-}
-
-const ERROR_NAMES: Record<number, string> = {
-  [EspLoaderError.Fail]: "ESP_LOADER_ERROR_FAIL",
-  [EspLoaderError.Timeout]: "ESP_LOADER_ERROR_TIMEOUT",
-  [EspLoaderError.ImageSize]: "ESP_LOADER_ERROR_IMAGE_SIZE",
-  [EspLoaderError.InvalidMd5]: "ESP_LOADER_ERROR_INVALID_MD5",
-  [EspLoaderError.InvalidParam]: "ESP_LOADER_ERROR_INVALID_PARAM",
-  [EspLoaderError.InvalidTarget]: "ESP_LOADER_ERROR_INVALID_TARGET",
-  [EspLoaderError.UnsupportedChip]: "ESP_LOADER_ERROR_UNSUPPORTED_CHIP",
-  [EspLoaderError.UnsupportedFunc]: "ESP_LOADER_ERROR_UNSUPPORTED_FUNC",
-  [EspLoaderError.InvalidResponse]: "ESP_LOADER_ERROR_INVALID_RESPONSE",
-};
+import { EspLoaderError, espLoaderErrorName } from "../generated/espSerialFlasher.js";
+export {
+  EspLoaderError,
+  TargetChip,
+  SecurityInfo,
+  SECURITY_INFO_BYTES,
+  TARGET_CHIP_COUNT,
+  decodeSecurityInfo,
+  targetChipName,
+} from "../generated/espSerialFlasher.js";
 
 export class FlasherError extends Error {
   constructor(
     public readonly code: number,
     message?: string,
   ) {
-    const name = ERROR_NAMES[code] ?? `ESP_LOADER_ERROR_${code}`;
+    const name = espLoaderErrorName(code);
     super(message ? `${name}: ${message}` : name);
     this.name = "FlasherError";
   }
@@ -81,15 +50,43 @@ export function checkResult(code: number, context?: string): void {
 /** Active target protocol mode for a connected session. */
 export type EspConnectionMode = "rom" | "stub" | "secure-download";
 
-/** Connected session handle returned by connectEsp(). */
-export interface EspDevice {
+/**
+ * Everything the port hooks in wasm_port.c need, keyed by port pointer in
+ * Module.__ports. rxWait MUST be resolved by the transport reader loop; polling
+ * it reintroduces the 4 ms setTimeout clamp described in review #4b.
+ */
+export interface PortBinding {
   transport: Transport;
-  module: EspFlasherModule;
-  bindings: FlasherBindings;
-  connectionMode: EspConnectionMode;
+  rxAvailable: () => number;
+  rxRead: (ptr: number, size: number) => void;
+  rxClear: () => void;
+  rxWait: (size: number, timeoutMs: number) => Promise<boolean>;
 }
 
 export type LogFn = (message: string) => void;
+
+/** JavaScript-owned fields used to initialize esp_loader_flash_cfg_t. */
+export interface FlashConfig {
+  offset: number;
+  imageSize: number;
+  blockSize: number;
+  skipVerify?: boolean;
+}
+
+/** JavaScript-owned fields used to initialize esp_loader_flash_deflate_cfg_t. */
+export interface FlashDeflateConfig {
+  offset: number;
+  imageSize: number;
+  compressedSize: number;
+  blockSize: number;
+}
+
+/** JavaScript-owned fields used to initialize esp_loader_mem_cfg_t. */
+export interface MemConfig {
+  offset: number;
+  size: number;
+  blockSize: number;
+}
 
 export interface EspFlasherModule {
   cwrap: (
@@ -99,11 +96,12 @@ export interface EspFlasherModule {
     opts?: { async?: boolean },
   ) => (...args: number[]) => number | Promise<number>;
   getValue: (ptr: number, type: string) => number;
+  setValue: (ptr: number, value: number, type: string) => void;
   _malloc: (size: number) => number;
   _free: (ptr: number) => void;
   HEAPU8: Uint8Array;
-  serialBuffer: Uint8Array;
-  __transport?: Transport;
+  /** Port pointer -> its JS side. Replaces the module-global __transport. */
+  __ports?: Map<number, PortBinding>;
   __log?: LogFn;
   /** Tail of the serialized call queue (see wrap()). */
   __queue?: Promise<unknown>;
@@ -113,35 +111,111 @@ export interface EspFlasherModule {
   __abortWaiters?: Set<(error: Error) => void>;
 }
 
-type AsyncFn = (...args: number[]) => Promise<number>;
+/**
+ * The C entry points, one row per function: TS name -> [C symbol, parameters].
+ *
+ * This table is the entire binding surface. The parameter names are
+ * documentation only — cwrap never sees anything but "number" — but the arity
+ * is load-bearing: FlasherExports below is derived from these tuples, so a row
+ * with the wrong number of parameters is a compile error at every call site
+ * rather than a silently truncated call.
+ *
+ * Rows are esp_loader_* wherever the call takes only scalars and pointers to
+ * buffers. Where upstream takes a cfg struct, the row is the flasher_* wrapper
+ * from wasm_port.c that fills it, so that no struct layout is mirrored here —
+ * every parameter below is a plain number.
+ *
+ * Adding a function is one row here plus one name in EXPORTED_FUNCTIONS.
+ *
+ * The optional third column is the C return type. Most of these return
+ * esp_loader_error_t, but not all of them do — esp_loader_deinit() and
+ * esp_loader_reset_target() are void, and binding those as "number" yields
+ * undefined, which checkResult() then reports as a failure.
+ */
+const ASYNC_EXPORTS = {
+  initSerial: ["esp_loader_init_serial", ["loader", "port"]],
+  deinit: ["esp_loader_deinit", ["loader"], "void"],
+  connect: ["flasher_connect", ["loader"]],
+  connectWithStub: ["flasher_connect_with_stub", ["loader"]],
+  connectSecureDownloadMode: ["flasher_connect_secure_download", ["loader", "flashSize"]],
+  getTarget: ["esp_loader_get_target", ["loader"]],
+  changeTransmissionRate: ["esp_loader_change_transmission_rate", ["loader", "rate"]],
+  flashDetectSize: ["esp_loader_flash_detect_size", ["loader", "outSize"]],
+  flashStart: ["flasher_flash_start", ["loader", "offset", "imageSize", "blockSize", "skipVerify"]],
+  flashWrite: ["flasher_flash_write", ["loader", "payload", "size"]],
+  flashFinish: ["flasher_flash_finish", ["loader"]],
+  flashDeflateStart: ["flasher_flash_deflate_start", ["loader", "offset", "imageSize", "compressedSize", "blockSize"]],
+  flashDeflateWrite: ["flasher_flash_deflate_write", ["loader", "payload", "size"]],
+  flashDeflateFinish: ["flasher_flash_deflate_finish", ["loader"]],
+  flashErase: ["esp_loader_flash_erase", ["loader"]],
+  flashEraseRegion: ["esp_loader_flash_erase_region", ["loader", "offset", "size"]],
+  flashRead: ["esp_loader_flash_read", ["loader", "buf", "address", "length"]],
+  flashVerifyKnownMd5: ["esp_loader_flash_verify_known_md5", ["loader", "address", "size", "md5"]],
+  memStart: ["flasher_mem_start", ["loader", "offset", "size", "blockSize"]],
+  memWrite: ["flasher_mem_write", ["loader", "payload", "size"]],
+  memFinish: ["flasher_mem_finish", ["loader", "entrypoint"]],
+  readMac: ["esp_loader_read_mac", ["loader", "mac"]],
+  writeRegister: ["esp_loader_write_register", ["loader", "address", "value"]],
+  readRegister: ["esp_loader_read_register", ["loader", "address", "outValue"]],
+  getSecurityInfo: ["flasher_get_security_info", ["loader", "outInfo"]],
+  resetTarget: ["esp_loader_reset_target", ["loader"], "void"],
+} as const;
 
-export interface FlasherBindings {
-  connect: () => Promise<number>;
-  connectRom: () => Promise<number>;
-  connectSecureDownload: (flashSize: number) => Promise<number>;
-  deinit: () => Promise<number>;
-  getTarget: () => Promise<number>;
-  changeBaudrate: (baud: number) => Promise<number>;
-  flashDetectSize: (outPtr: number) => Promise<number>;
-  flashStart: (offset: number, imageSize: number, blockSize: number, skipVerify: number) => Promise<number>;
-  flashWrite: (payloadPtr: number, size: number) => Promise<number>;
-  flashFinish: () => Promise<number>;
-  flashDeflateStart: (offset: number, imageSize: number, compressedSize: number, blockSize: number) => Promise<number>;
-  flashDeflateWrite: (payloadPtr: number, size: number) => Promise<number>;
-  flashDeflateFinish: () => Promise<number>;
-  flashErase: () => Promise<number>;
-  flashEraseRegion: (offset: number, size: number) => Promise<number>;
-  flashRead: (bufPtr: number, address: number, length: number) => Promise<number>;
-  flashVerifyKnownMd5: (address: number, size: number, md5Ptr: number) => Promise<number>;
-  memStart: (offset: number, size: number, blockSize: number) => Promise<number>;
-  memWrite: (payloadPtr: number, size: number) => Promise<number>;
-  memFinish: (entrypoint: number) => Promise<number>;
-  readMac: (macPtr: number) => Promise<number>;
-  writeRegister: (address: number, value: number) => Promise<number>;
-  readRegister: (address: number, outPtr: number) => Promise<number>;
-  getSecurityInfo: (outPtr: number) => Promise<number>;
-  resetTarget: () => Promise<number>;
-}
+/**
+ * Non-suspending helpers from wasm_port.c. The third column is the C return
+ * type, which unlike the esp_loader_* rows is not always an error code.
+ */
+const SYNC_EXPORTS = {
+  portNew: ["flasher_port_new", [], "number"],
+  portDelete: ["flasher_port_delete", ["port"], "void"],
+  sessionNew: ["flasher_session_new", [], "number"],
+  sessionDelete: ["flasher_session_delete", ["loader"], "void"],
+} as const;
+
+/** Builds a tuple of `number` as long as the parameter-name tuple it is given. */
+type NumberArgs<T extends readonly unknown[], Acc extends number[] = []> = Acc["length"] extends T["length"]
+  ? Acc
+  : NumberArgs<T, [...Acc, number]>;
+
+type SyncReturn<T> = T extends "void" ? void : number;
+
+/** Rows carrying a "void" third column resolve to void rather than an error code. */
+type AsyncReturn<T extends readonly unknown[]> = T extends readonly [unknown, unknown, "void"] ? void : number;
+
+/**
+ * Internal scalar entry points, each queued behind any call already in flight,
+ * plus the synchronous helpers.
+ *
+ * Derived from the tables above; there is nothing to hand-write here. This is
+ * what removes the old "every function named twice and typed twice" duplication.
+ * The three cfg-taking start calls are adapted to JavaScript config objects in
+ * FlasherExports below.
+ */
+type RawFlasherExports = {
+  [K in keyof typeof ASYNC_EXPORTS]: (
+    ...args: NumberArgs<(typeof ASYNC_EXPORTS)[K][1]>
+  ) => Promise<AsyncReturn<(typeof ASYNC_EXPORTS)[K]>>;
+} & {
+  [K in keyof typeof SYNC_EXPORTS]: (
+    ...args: NumberArgs<(typeof SYNC_EXPORTS)[K][1]>
+  ) => SyncReturn<(typeof SYNC_EXPORTS)[K][2]>;
+};
+
+/**
+ * JavaScript-facing WASM API.
+ *
+ * Config structs are represented as ordinary typed objects here. createExports()
+ * lowers them to scalar arguments for the C wrappers, which own the real
+ * upstream structs and their private mutable state.
+ */
+export type FlasherExports = Omit<RawFlasherExports, "flashStart" | "flashDeflateStart" | "memStart"> & {
+  flashStart: (loader: number, config: FlashConfig) => Promise<number>;
+  flashDeflateStart: (loader: number, config: FlashDeflateConfig) => Promise<number>;
+  memStart: (loader: number, config: MemConfig) => Promise<number>;
+};
+
+type AsyncFn = (...args: number[]) => Promise<number | void>;
+type SyncFn = (...args: number[]) => number;
 
 /** How long a single flasher call may run before it is reported as stalled. */
 const STALL_REPORT_INTERVAL_MS = 10000;
@@ -166,16 +240,19 @@ export function notifyModuleAborted(module: EspFlasherModule, what: unknown): vo
 }
 
 /**
- * Wrap an exported flasher function and queue it behind any call already in
- * flight. The WASM module is built with ASYNCIFY, which supports a single
- * suspended call at a time: overlapping calls corrupt the unwind state, abort
- * the runtime and interleave SLIP frames on the wire.
+ * Wrap an exported function and queue it behind any call already in flight.
+ *
+ * Still required, and for the same reason as in bindings.ts: ASYNCIFY supports a
+ * single suspended call per module instance. Allocating per-device state does
+ * not change that — two devices still need two Modules until the build moves to
+ * JSPI (review Follow-up B).
  * @param module
  * @param name
  * @param argTypes
+ * @param returnType cwrap return type, or null for a void function.
  */
-function wrap(module: EspFlasherModule, name: string, argTypes: string[]): AsyncFn {
-  const fn = module.cwrap(name, "number", argTypes, { async: true }) as AsyncFn;
+function wrap(module: EspFlasherModule, name: string, argTypes: string[], returnType: string | null): AsyncFn {
+  const fn = module.cwrap(name, returnType, argTypes, { async: true }) as AsyncFn;
   return (...args: number[]) => {
     const run = async () => {
       if (module.__aborted) {
@@ -211,269 +288,152 @@ function wrap(module: EspFlasherModule, name: string, argTypes: string[]): Async
   };
 }
 
-export function createBindings(module: EspFlasherModule): FlasherBindings {
+/**
+ * Bind a synchronous export. These never touch the serial link, so they must not
+ * be queued — queueing them would deadlock any caller that needs a size or a
+ * port pointer in order to issue the queued call it is waiting behind.
+ * @param module
+ * @param name
+ * @param argTypes
+ * @param returnType cwrap return type, or null for a void function.
+ */
+function wrapSync(module: EspFlasherModule, name: string, argTypes: string[], returnType: string | null): SyncFn {
+  return module.cwrap(name, returnType, argTypes) as SyncFn;
+}
+
+/**
+ * Instantiate every row of the tables above against a module instance.
+ * @param module
+ */
+export function createExports(module: EspFlasherModule): FlasherExports {
+  const bound: Record<string, unknown> = {};
+  for (const [key, [symbol, params, returnType]] of Object.entries(ASYNC_EXPORTS)) {
+    bound[key] = wrap(
+      module,
+      symbol,
+      params.map(() => "number"),
+      returnType === "void" ? null : "number",
+    );
+  }
+  for (const [key, [symbol, params, returnType]] of Object.entries(SYNC_EXPORTS)) {
+    bound[key] = wrapSync(
+      module,
+      symbol,
+      params.map(() => "number"),
+      returnType === "void" ? null : "number",
+    );
+  }
+  const raw = bound as RawFlasherExports;
   return {
-    connect: wrap(module, "flasher_connect", []) as () => Promise<number>,
-    connectRom: wrap(module, "flasher_connect_rom", []) as () => Promise<number>,
-    connectSecureDownload: wrap(module, "flasher_connect_secure_download", ["number"]) as (
-      flashSize: number,
-    ) => Promise<number>,
-    deinit: wrap(module, "flasher_deinit", []) as () => Promise<number>,
-    getTarget: wrap(module, "flasher_get_target", []) as () => Promise<number>,
-    changeBaudrate: wrap(module, "flasher_change_baudrate", ["number"]) as (baud: number) => Promise<number>,
-    flashDetectSize: wrap(module, "flasher_flash_detect_size", ["number"]) as (outPtr: number) => Promise<number>,
-    flashStart: wrap(module, "flasher_flash_start", ["number", "number", "number", "number"]) as (
-      offset: number,
-      imageSize: number,
-      blockSize: number,
-      skipVerify: number,
-    ) => Promise<number>,
-    flashWrite: wrap(module, "flasher_flash_write", ["number", "number"]) as (
-      payloadPtr: number,
-      size: number,
-    ) => Promise<number>,
-    flashFinish: wrap(module, "flasher_flash_finish", []) as () => Promise<number>,
-    flashDeflateStart: wrap(module, "flasher_flash_deflate_start", ["number", "number", "number", "number"]) as (
-      offset: number,
-      imageSize: number,
-      compressedSize: number,
-      blockSize: number,
-    ) => Promise<number>,
-    flashDeflateWrite: wrap(module, "flasher_flash_deflate_write", ["number", "number"]) as (
-      payloadPtr: number,
-      size: number,
-    ) => Promise<number>,
-    flashDeflateFinish: wrap(module, "flasher_flash_deflate_finish", []) as () => Promise<number>,
-    flashErase: wrap(module, "flasher_flash_erase", []) as () => Promise<number>,
-    flashEraseRegion: wrap(module, "flasher_flash_erase_region", ["number", "number"]) as (
-      offset: number,
-      size: number,
-    ) => Promise<number>,
-    flashRead: wrap(module, "flasher_flash_read", ["number", "number", "number"]) as (
-      bufPtr: number,
-      address: number,
-      length: number,
-    ) => Promise<number>,
-    flashVerifyKnownMd5: wrap(module, "flasher_flash_verify_known_md5", ["number", "number", "number"]) as (
-      address: number,
-      size: number,
-      md5Ptr: number,
-    ) => Promise<number>,
-    memStart: wrap(module, "flasher_mem_start", ["number", "number", "number"]) as (
-      offset: number,
-      size: number,
-      blockSize: number,
-    ) => Promise<number>,
-    memWrite: wrap(module, "flasher_mem_write", ["number", "number"]) as (
-      payloadPtr: number,
-      size: number,
-    ) => Promise<number>,
-    memFinish: wrap(module, "flasher_mem_finish", ["number"]) as (entrypoint: number) => Promise<number>,
-    readMac: wrap(module, "flasher_read_mac", ["number"]) as (macPtr: number) => Promise<number>,
-    writeRegister: wrap(module, "flasher_write_register", ["number", "number"]) as (
-      address: number,
-      value: number,
-    ) => Promise<number>,
-    readRegister: wrap(module, "flasher_read_register", ["number", "number"]) as (
-      address: number,
-      outPtr: number,
-    ) => Promise<number>,
-    getSecurityInfo: wrap(module, "flasher_get_security_info", ["number"]) as (outPtr: number) => Promise<number>,
-    resetTarget: wrap(module, "flasher_reset_target", []) as () => Promise<number>,
+    ...raw,
+    flashStart: (loader, config) =>
+      raw.flashStart(loader, config.offset, config.imageSize, config.blockSize, config.skipVerify ? 1 : 0),
+    flashDeflateStart: (loader, config) =>
+      raw.flashDeflateStart(loader, config.offset, config.imageSize, config.compressedSize, config.blockSize),
+    memStart: (loader, config) => raw.memStart(loader, config.offset, config.size, config.blockSize),
   };
 }
 
-export function decodeSecurityInfo(buf: Uint8Array): SecurityInfo {
-  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-  return {
-    targetChip: view.getUint32(0, true) as TargetChip,
-    ecoVersion: view.getUint32(4, true),
-    secureBootEnabled: buf[8] !== 0,
-    secureBootAggressiveRevokeEnabled: buf[9] !== 0,
-    secureDownloadModeEnabled: buf[10] !== 0,
-    secureBootRevokedKeys: [buf[11] !== 0, buf[12] !== 0, buf[13] !== 0],
-    jtagSoftwareDisabled: buf[14] !== 0,
-    jtagHardwareDisabled: buf[15] !== 0,
-    usbDisabled: buf[16] !== 0,
-    flashEncryptionEnabled: buf[17] !== 0,
-    dcacheInUartDownloadDisabled: buf[18] !== 0,
-    icacheInUartDownloadDisabled: buf[19] !== 0,
-  };
-}
+/**
+ * Session-lifetime allocations.
+ *
+ * The cfg structs used to live here; they are now owned by flasher_session_t in
+ * wasm_port.c, which is what removed every struct offset from this file. What
+ * is left is buffers: one u32 out-parameter, and a staging buffer that is grown
+ * rather than reallocated per block (review #6).
+ */
+export class Scratch {
+  /** Out-parameter for calls returning a single uint32_t. */
+  readonly u32: number;
+  private payload = 0;
+  private payloadSize = 0;
+  private freed = false;
 
-export async function flasherConnect(esp: EspDevice): Promise<void> {
-  checkResult(await esp.bindings.connect(), "flasher_connect");
-}
+  constructor(private readonly module: EspFlasherModule) {
+    this.u32 = module._malloc(4);
+  }
 
-export async function flasherConnectRom(esp: EspDevice): Promise<void> {
-  checkResult(await esp.bindings.connectRom(), "flasher_connect_rom");
-}
+  /**
+   * Reusable payload buffer, grown on demand.
+   * @param size
+   */
+  payloadBuffer(size: number): number {
+    if (this.freed) {
+      throw new FlasherError(EspLoaderError.Fail, "scratch buffer used after release");
+    }
+    if (size > this.payloadSize) {
+      if (this.payload) {
+        this.module._free(this.payload);
+      }
+      this.payload = this.module._malloc(size);
+      this.payloadSize = size;
+    }
+    return this.payload;
+  }
 
-export async function flasherConnectSecureDownload(esp: EspDevice, flashSize: number): Promise<void> {
-  checkResult(await esp.bindings.connectSecureDownload(flashSize), "flasher_connect_secure_download");
-}
-
-export async function flasherDeinit(esp: EspDevice): Promise<void> {
-  await esp.bindings.deinit();
-}
-
-export async function flasherGetTarget(esp: EspDevice): Promise<TargetChip> {
-  return (await esp.bindings.getTarget()) as TargetChip;
-}
-
-export async function flasherChangeBaudrate(esp: EspDevice, baud: number): Promise<void> {
-  checkResult(await esp.bindings.changeBaudrate(baud), "flasher_change_baudrate");
-}
-
-export async function flasherFlashDetectSize(esp: EspDevice): Promise<number> {
-  const ptr = esp.module._malloc(4);
-  try {
-    checkResult(await esp.bindings.flashDetectSize(ptr), "flasher_flash_detect_size");
-    return esp.module.getValue(ptr, "i32") >>> 0;
-  } finally {
-    esp.module._free(ptr);
+  /** Idempotent: u32 is readonly, so a second call would double-free it. */
+  free(): void {
+    if (this.freed) {
+      return;
+    }
+    this.freed = true;
+    for (const ptr of [this.u32, this.payload]) {
+      if (ptr) {
+        this.module._free(ptr);
+      }
+    }
+    this.payload = 0;
+    this.payloadSize = 0;
   }
 }
 
-export async function flasherFlashStart(
-  esp: EspDevice,
-  offset: number,
-  imageSize: number,
-  blockSize: number,
-  skipVerify = false,
-): Promise<void> {
-  checkResult(await esp.bindings.flashStart(offset, imageSize, blockSize, skipVerify ? 1 : 0), "flasher_flash_start");
+/**
+ * Connected device handle. Opaque on purpose: the only field on the public type
+ * is the mode established by connectEsp(). The module, pointers and cwrap
+ * surface live on Session, which is reachable from src/ and from nowhere else.
+ */
+export interface EspDevice {
+  /**
+   * Set at the point the connect call is made, so it cannot drift from C.
+   * The old value was mirrored across a two-step connect.
+   */
+  readonly connectionMode: EspConnectionMode;
 }
 
-export async function flasherFlashWrite(esp: EspDevice, data: Uint8Array): Promise<void> {
-  const ptr = esp.module._malloc(data.length);
-  try {
-    esp.module.HEAPU8.set(data, ptr);
-    checkResult(await esp.bindings.flashWrite(ptr, data.length), "flasher_flash_write");
-  } finally {
-    esp.module._free(ptr);
+/** The internal view of an EspDevice. The pointers are the identity. */
+export interface Session extends EspDevice {
+  transport: Transport;
+  module: EspFlasherModule;
+  exports: FlasherExports;
+  scratch: Scratch;
+  /** esp_loader_t*/
+  loader: number;
+  /** esp_loader_port_t*, and the key into module.__ports */
+  port: number;
+  connectionMode: EspConnectionMode;
+  released: boolean;
+  release: () => void;
+}
+
+/**
+ * The session log, if one was installed. Separate from session() because the
+ * warning paths that use it run inside catch blocks, where the released guard
+ * would replace the original failure with its own error.
+ * @param esp
+ */
+export function sessionLog(esp: EspDevice): LogFn | undefined {
+  return (esp as Session).module?.__log;
+}
+
+/**
+ * Internal downcast. Every op takes the opaque EspDevice and opens it here;
+ * connectEsp() is the only thing that ever builds one, so the cast is total.
+ * @param esp
+ */
+export function session(esp: EspDevice): Session {
+  const internal = esp as Session;
+  if (internal.released) {
+    throw new FlasherError(EspLoaderError.Fail, "device has been released");
   }
-}
-
-export async function flasherFlashFinish(esp: EspDevice): Promise<void> {
-  checkResult(await esp.bindings.flashFinish(), "flasher_flash_finish");
-}
-
-export async function flasherFlashDeflateStart(
-  esp: EspDevice,
-  offset: number,
-  imageSize: number,
-  compressedSize: number,
-  blockSize: number,
-): Promise<void> {
-  checkResult(
-    await esp.bindings.flashDeflateStart(offset, imageSize, compressedSize, blockSize),
-    "flasher_flash_deflate_start",
-  );
-}
-
-export async function flasherFlashDeflateWrite(esp: EspDevice, data: Uint8Array): Promise<void> {
-  const ptr = esp.module._malloc(data.length);
-  try {
-    esp.module.HEAPU8.set(data, ptr);
-    checkResult(await esp.bindings.flashDeflateWrite(ptr, data.length), "flasher_flash_deflate_write");
-  } finally {
-    esp.module._free(ptr);
-  }
-}
-
-export async function flasherFlashDeflateFinish(esp: EspDevice): Promise<void> {
-  checkResult(await esp.bindings.flashDeflateFinish(), "flasher_flash_deflate_finish");
-}
-
-export async function flasherFlashErase(esp: EspDevice): Promise<void> {
-  checkResult(await esp.bindings.flashErase(), "flasher_flash_erase");
-}
-
-export async function flasherFlashEraseRegion(esp: EspDevice, offset: number, size: number): Promise<void> {
-  checkResult(await esp.bindings.flashEraseRegion(offset, size), "flasher_flash_erase_region");
-}
-
-export async function flasherFlashRead(esp: EspDevice, address: number, length: number): Promise<Uint8Array> {
-  const ptr = esp.module._malloc(length);
-  try {
-    checkResult(await esp.bindings.flashRead(ptr, address, length), "flasher_flash_read");
-    return esp.module.HEAPU8.slice(ptr, ptr + length);
-  } finally {
-    esp.module._free(ptr);
-  }
-}
-
-export async function flasherFlashVerifyKnownMd5(
-  esp: EspDevice,
-  address: number,
-  size: number,
-  md5: Uint8Array,
-): Promise<void> {
-  if (md5.length !== 16) {
-    throw new FlasherError(EspLoaderError.InvalidParam, "MD5 must be 16 bytes");
-  }
-  const ptr = esp.module._malloc(16);
-  try {
-    esp.module.HEAPU8.set(md5, ptr);
-    checkResult(await esp.bindings.flashVerifyKnownMd5(address, size, ptr), "flasher_flash_verify_known_md5");
-  } finally {
-    esp.module._free(ptr);
-  }
-}
-
-export async function flasherMemStart(esp: EspDevice, offset: number, size: number, blockSize: number): Promise<void> {
-  checkResult(await esp.bindings.memStart(offset, size, blockSize), "flasher_mem_start");
-}
-
-export async function flasherMemWrite(esp: EspDevice, data: Uint8Array): Promise<void> {
-  const ptr = esp.module._malloc(data.length);
-  try {
-    esp.module.HEAPU8.set(data, ptr);
-    checkResult(await esp.bindings.memWrite(ptr, data.length), "flasher_mem_write");
-  } finally {
-    esp.module._free(ptr);
-  }
-}
-
-export async function flasherMemFinish(esp: EspDevice, entrypoint: number): Promise<void> {
-  checkResult(await esp.bindings.memFinish(entrypoint), "flasher_mem_finish");
-}
-
-export async function flasherReadMac(esp: EspDevice): Promise<Uint8Array> {
-  const ptr = esp.module._malloc(6);
-  try {
-    checkResult(await esp.bindings.readMac(ptr), "flasher_read_mac");
-    return esp.module.HEAPU8.slice(ptr, ptr + 6);
-  } finally {
-    esp.module._free(ptr);
-  }
-}
-
-export async function flasherWriteRegister(esp: EspDevice, address: number, value: number): Promise<void> {
-  checkResult(await esp.bindings.writeRegister(address, value), "flasher_write_register");
-}
-
-export async function flasherReadRegister(esp: EspDevice, address: number): Promise<number> {
-  const ptr = esp.module._malloc(4);
-  try {
-    checkResult(await esp.bindings.readRegister(address, ptr), "flasher_read_register");
-    return esp.module.getValue(ptr, "i32") >>> 0;
-  } finally {
-    esp.module._free(ptr);
-  }
-}
-
-export async function flasherGetSecurityInfo(esp: EspDevice): Promise<SecurityInfo> {
-  const ptr = esp.module._malloc(SECURITY_INFO_SIZE);
-  try {
-    checkResult(await esp.bindings.getSecurityInfo(ptr), "flasher_get_security_info");
-    return decodeSecurityInfo(esp.module.HEAPU8.slice(ptr, ptr + SECURITY_INFO_SIZE));
-  } finally {
-    esp.module._free(ptr);
-  }
-}
-
-export async function flasherResetTarget(esp: EspDevice): Promise<void> {
-  await esp.bindings.resetTarget();
+  return internal;
 }

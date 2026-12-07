@@ -110,17 +110,4 @@ export class ESP32ROM extends ROM {
   async getCrystalFreq(esp: EspDevice): Promise<number> {
     return this.measureCrystalFreq(esp);
   }
-
-  async readMac(esp: EspDevice): Promise<Uint8Array> {
-    const mac0 = (await this.readEfuse(esp, 1)) >>> 0;
-    const mac1 = (await this.readEfuse(esp, 2)) >>> 0;
-    return new Uint8Array([
-      (mac1 >> 8) & 0xff,
-      mac1 & 0xff,
-      (mac0 >> 24) & 0xff,
-      (mac0 >> 16) & 0xff,
-      (mac0 >> 8) & 0xff,
-      mac0 & 0xff,
-    ]);
-  }
 }

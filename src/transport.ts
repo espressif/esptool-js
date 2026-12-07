@@ -10,6 +10,18 @@ export interface SerialOptions {
   flowControl?: FlowControlType;
 }
 
+/**
+ * The exclusive consumer of received bytes, owned by an active flasher session.
+ *
+ * The transport used to keep its own copy of every byte. The session queue is
+ * now the single owner, and clear() reaches it directly so a baud change or
+ * reset really does discard stale bytes.
+ */
+export interface RxSink {
+  push(chunk: Uint8Array): void;
+  clear(): void;
+}
+
 export type SerialSignals = {
   dataTerminalReady?: boolean;
   requestToSend?: boolean;
@@ -17,7 +29,7 @@ export type SerialSignals = {
 
 /**
  * Web Serial transport adapted for the esp-serial-flasher WASM port.
- * Owns port lifecycle, background RX into Module.serialBuffer, and baud reconfigure.
+ * Owns port lifecycle, the background RX loop, and baud reconfigure.
  */
 export class Transport {
   public baudrate = 115200;
@@ -27,9 +39,11 @@ export class Transport {
   private readLoopPromise: Promise<void> | null = null;
   private writeChain: Promise<void> = Promise.resolve();
   private reconfiguring = false;
-  private serialBufferOwner: { serialBuffer: Uint8Array } | null = null;
-  private rxListener: ((data: Uint8Array) => void) | null = null;
+  private rxSink: RxSink | null = null;
+  private rxObservers = new Set<(data: Uint8Array) => void>();
   private onDeviceLostCallback: (() => void) | null = null;
+  /** Set by the disconnect event; cleared once reacquire() has acted on it. */
+  private deviceLost = false;
   private disconnectHandler: ((event: Event) => void) | null = null;
 
   constructor(public device: SerialPort) {}
@@ -44,45 +58,39 @@ export class Transport {
   }
 
   /**
-   * Bind the RX buffer sink used by the WASM port (typically the Emscripten Module).
-   * Pass null to disable WASM buffering (e.g. console-only mode).
-   * @param owner
+   * Install the exclusive consumer of received bytes.
+   *
+   * There is at most one, because a flasher session has to be the only thing
+   * dequeuing protocol bytes. Passing null detaches it (console-only mode).
+   * Observers may coexist with a sink and never consume bytes.
+   * @param sink
    */
-  setSerialBufferOwner(owner: { serialBuffer: Uint8Array } | null): void {
-    this.serialBufferOwner = owner;
-    if (owner && !owner.serialBuffer) {
-      owner.serialBuffer = new Uint8Array(0);
-    }
+  setRxSink(sink: RxSink | null): void {
+    this.rxSink = sink;
   }
 
   /**
-   * Optional fan-out for raw RX chunks (serial monitor). Cleared on close.
-   * @param listener
+   * Register a passive observer of raw RX chunks (serial monitor, logger).
+   * @param observer
+   * @returns {() => void} A function that removes this observer.
    */
-  setRxListener(listener: ((data: Uint8Array) => void) | null): void {
-    this.rxListener = listener;
+  addRxObserver(observer: (data: Uint8Array) => void): () => void {
+    this.rxObservers.add(observer);
+    return () => {
+      this.rxObservers.delete(observer);
+    };
   }
 
-  clearSerialBuffer(): void {
-    if (this.serialBufferOwner) {
-      this.serialBufferOwner.serialBuffer = new Uint8Array(0);
-    }
-  }
-
-  private appendToSerialBuffer(chunk: Uint8Array): void {
-    if (!this.serialBufferOwner) {
-      return;
-    }
-    const oldBuffer = this.serialBufferOwner.serialBuffer || new Uint8Array(0);
-    const newBuffer = new Uint8Array(oldBuffer.length + chunk.length);
-    newBuffer.set(oldBuffer);
-    newBuffer.set(chunk, oldBuffer.length);
-    this.serialBufferOwner.serialBuffer = newBuffer;
+  /**
+   * Drop buffered bytes. Called around every operation that invalidates the stream.
+   */
+  clearRx(): void {
+    this.rxSink?.clear();
   }
 
   private dispatchRx(chunk: Uint8Array): void {
-    this.appendToSerialBuffer(chunk);
-    this.rxListener?.(chunk);
+    this.rxSink?.push(chunk);
+    this.rxObservers.forEach((observer) => observer(chunk));
   }
 
   setDeviceLostCallback(callback: (() => void) | null): void {
@@ -116,6 +124,9 @@ export class Transport {
    */
   async open(baudRate = 115200, options: SerialOptions = {}): Promise<void> {
     this.baudrate = baudRate;
+    // A disconnect latched while no session was running says nothing about the
+    // device we are opening now.
+    this.deviceLost = false;
     await this.device.open({
       baudRate,
       dataBits: options.dataBits ?? 8,
@@ -133,12 +144,15 @@ export class Transport {
 
     this.disconnectHandler = (event: Event) => {
       if (event.target === this.device) {
+        // Latched for reacquire(): the event fires even when the device returns
+        // too quickly for a poll of getPorts() to ever observe it missing.
+        this.deviceLost = true;
         this.onDeviceLostCallback?.();
       }
     };
     navigator.serial.addEventListener("disconnect", this.disconnectHandler);
 
-    this.clearSerialBuffer();
+    this.clearRx();
     this.startBackgroundReader();
   }
 
@@ -277,7 +291,7 @@ export class Transport {
     await this.device.setSignals({ dataTerminalReady: false, requestToSend: true });
     await new Promise((resolve) => setTimeout(resolve, resetHoldMs));
     await this.device.setSignals({ dataTerminalReady: false, requestToSend: false });
-    this.clearSerialBuffer();
+    this.clearRx();
   }
 
   /**
@@ -298,7 +312,7 @@ export class Transport {
     try {
       await this.releaseWriter(false);
       await this.stopBackgroundReader();
-      this.clearSerialBuffer();
+      this.clearRx();
       await this.device.close();
       await this.device.open({
         baudRate: newBaud,
@@ -308,7 +322,7 @@ export class Transport {
         flowControl: "none",
         bufferSize: 1024 * 1024,
       });
-      this.clearSerialBuffer();
+      this.clearRx();
       this.startBackgroundReader();
       this.baudrate = newBaud;
     } finally {
@@ -316,11 +330,107 @@ export class Transport {
     }
   }
 
-  async close(): Promise<void> {
-    this.rxListener = null;
+  /**
+   * Re-acquire the device after it re-enumerates on the USB bus.
+   *
+   * An ESP32 with a built-in USB-Serial/JTAG peripheral hosts its own USB
+   * device, so resetting the chip into the bootloader takes that device off the
+   * bus. Chrome's SerialPort handle is then bound to something that no longer
+   * exists.
+   *
+   * An external USB-UART bridge stays enumerated while the chip behind it
+   * resets, so this is only needed for the USB-JTAG reset path. The RX sink and
+   * observers are preserved: the session owning them is mid-connect.
+   * @param timeoutMs How long to wait for the device to come back.
+   */
+  async reacquire(timeoutMs = 8000): Promise<void> {
+    const baud = this.baudrate;
+    const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+    /*
+     * Identity, not VID/PID. getInfo() exposes only usbVendorId/usbProductId,
+     * so two identical boards are indistinguishable by it. Chrome hands back
+     * the same SerialPort instance for a device the origin has been granted.
+     */
+    const original = this.device;
+
+    // Whether the chip re-enumerates is not deterministic. Polling getPorts()
+    // races a drop-and-return that finishes inside one poll interval. The
+    // disconnect event is queued regardless of how fast the device comes back.
+    await sleep(400);
+
+    if (!this.deviceLost && this.device.writable) {
+      // Never left the bus. Closing here would re-drive the control lines and
+      // undo the download mode we just entered.
+      return;
+    }
+    this.deviceLost = false;
+
+    await this.releaseDevice();
+
+    const resolve = async (): Promise<SerialPort | undefined> => {
+      const present = await navigator.serial.getPorts();
+      const same = present.find((port) => port === original);
+      if (same) {
+        return same;
+      }
+      if (present.length === 1) {
+        return present[0];
+      }
+      if (present.length === 0) {
+        return undefined;
+      }
+      throw new Error(`${present.length} devices are granted; cannot tell which one returned after the reset`);
+    };
+
+    const deadline = Date.now() + timeoutMs;
+    let lastError: unknown = null;
+    while (Date.now() < deadline) {
+      const port = await resolve();
+      if (port) {
+        try {
+          this.device = port;
+          await this.open(baud);
+          if (this.device.writable) {
+            return;
+          }
+          await this.releaseDevice();
+        } catch (error) {
+          lastError = error;
+        }
+      }
+      await sleep(100);
+    }
+
+    const detail = lastError instanceof Error ? `: ${lastError.message}` : "";
+    throw new Error(`Device did not return to the bus within ${timeoutMs} ms${detail}`);
+  }
+
+  /**
+   * Tear down everything bound to the current SerialPort, keeping the RX sink,
+   * observers and baud rate so a reacquire() can resume the same session.
+   */
+  private async releaseDevice(): Promise<void> {
     await this.stopBackgroundReader();
     await this.releaseWriter(true);
-    this.clearSerialBuffer();
+
+    if (this.disconnectHandler) {
+      navigator.serial.removeEventListener("disconnect", this.disconnectHandler);
+      this.disconnectHandler = null;
+    }
+    try {
+      await this.device.close();
+    } catch {
+      // Already gone; that is the case this exists for.
+    }
+    this.writeChain = Promise.resolve();
+  }
+
+  async close(): Promise<void> {
+    this.rxObservers.clear();
+    await this.stopBackgroundReader();
+    await this.releaseWriter(true);
+    this.clearRx();
 
     if (this.disconnectHandler) {
       navigator.serial.removeEventListener("disconnect", this.disconnectHandler);
