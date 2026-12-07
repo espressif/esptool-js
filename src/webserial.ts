@@ -116,6 +116,8 @@ class Transport {
   private onDeviceLostCallback: (() => void) | null = null;
   /** Cleared by disconnect() so a stream close does not start another read. */
   private reading = false;
+  /** In-flight readLoop(), so disconnect() can wait for the reader to drop its lock. */
+  private readLoopPromise: Promise<void> | undefined;
 
   constructor(public device: SerialPort, public tracing = false, enableSlipReader = true) {
     this.slipReaderEnabled = enableSlipReader;
@@ -244,11 +246,14 @@ class Transport {
 
     if (this.device.writable) {
       const writer = this.device.writable.getWriter();
-      if (this.tracing) {
-        this.trace(`Write ${outData.length} bytes: ${this.hexConvert(outData)}`);
+      try {
+        if (this.tracing) {
+          this.trace(`Write ${outData.length} bytes: ${this.hexConvert(outData)}`);
+        }
+        await writer.write(outData);
+      } finally {
+        writer.releaseLock();
       }
-      await writer.write(outData);
-      writer.releaseLock();
     }
   }
 
@@ -269,8 +274,22 @@ class Transport {
    * Read from serial device and append to buffer.
    * One reader is held across chunks. After a non-fatal stream close, the loop
    * opens the replacement stream while `reading` is set. disconnect() clears it.
+   * @returns {Promise<void>} Resolves when the loop stops.
    */
-  async readLoop() {
+  readLoop(): Promise<void> {
+    const run = this.runReadLoop().finally(() => {
+      if (this.readLoopPromise === run) {
+        this.readLoopPromise = undefined;
+      }
+    });
+    this.readLoopPromise = run;
+    return run;
+  }
+
+  /**
+   * Body of readLoop(). Kept separate so disconnect() can await the in-flight call.
+   */
+  private async runReadLoop() {
     this.reading = true;
     let consecutiveEmptyStreams = 0;
     while (this.reading && this.device.readable) {
@@ -362,8 +381,11 @@ class Transport {
     try {
       if (this.device.writable) {
         const writer = this.device.writable.getWriter();
-        await writer.close();
-        writer.releaseLock();
+        try {
+          await writer.close();
+        } finally {
+          writer.releaseLock();
+        }
       }
     } catch (error) {
       this.trace(`Error while flushing output: ${error}`);
@@ -540,6 +562,8 @@ class Transport {
   }
 
   _DTR_state = false;
+  /** Undefined until setRTS() or setSignals() has set RTS. A reopen then leaves the line alone. */
+  _RTS_state: boolean | undefined = undefined;
   /**
    * Send the RequestToSend (RTS) signal to given state
    * # True for EN=LOW, chip in reset and False EN=HIGH, chip out of reset
@@ -547,6 +571,7 @@ class Transport {
    */
   async setRTS(state: boolean) {
     await this.device.setSignals({ requestToSend: state });
+    this._RTS_state = state;
     // # Work-around for adapters on Windows using the usbser.sys driver:
     // # generate a dummy change to DTR so that the set-control-line-state
     // # request is sent with the updated RTS state and the same DTR state
@@ -560,8 +585,8 @@ class Transport {
    * @param {boolean} state Boolean state to set the signal
    */
   async setDTR(state: boolean) {
-    this._DTR_state = state;
     await this.device.setSignals({ dataTerminalReady: state });
+    this._DTR_state = state;
   }
 
   /**
@@ -572,10 +597,13 @@ class Transport {
    * @param {boolean} breakSignal break signal boolean state
    */
   async setSignals(dtr?: boolean, rts?: boolean, breakSignal?: boolean) {
+    await this.device.setSignals({ dataTerminalReady: dtr, requestToSend: rts, break: breakSignal });
     if (dtr !== undefined) {
       this._DTR_state = dtr;
     }
-    await this.device.setSignals({ dataTerminalReady: dtr, requestToSend: rts, break: breakSignal });
+    if (rts !== undefined) {
+      this._RTS_state = rts;
+    }
   }
 
   /**
@@ -618,38 +646,53 @@ class Transport {
     if (this.tracing) {
       this.trace(`Reopening serial port at ${baud} baud`);
     }
+    const rts = this._RTS_state;
+    const dtr = this._DTR_state;
     await this.disconnect();
-    await sleep(50);
     await this.connect(baud, serialOptions);
-    await sleep(50);
+    if (rts !== undefined && serialOptions.flowControl !== "hardware") {
+      // Restore RTS before DTR. Releasing DTR first can assert reset on auto-reset circuits.
+      await this.device.setSignals({ requestToSend: rts });
+      await this.setDTR(dtr);
+    }
     this.readLoop();
     return true;
   }
 
   /**
-   * Wait for a given timeout ms for serial device unlock.
-   * @param {number} timeout Timeout time in milliseconds (ms) to sleep
+   * Wait until the readable and writable streams are unlocked.
+   * Gives up after 2 seconds so a stuck reader cannot block close() forever.
+   * @param {number} timeout Milliseconds to sleep between checks.
    */
   async waitForUnlock(timeout: number) {
-    while (
-      (this.device.readable && this.device.readable.locked) ||
-      (this.device.writable && this.device.writable.locked)
-    ) {
+    const deadline = Date.now() + 2000;
+    while (this.device.readable?.locked || this.device.writable?.locked) {
+      if (Date.now() >= deadline) {
+        throw new ESPError("Serial streams did not unlock before closing the port");
+      }
       await sleep(timeout);
     }
   }
 
   /**
    * Disconnect from serial device by running SerialPort.close() after streams unlock.
+   * A second call is a no-op once the port is closed, so a failed baud reopen can disconnect again.
    */
   async disconnect() {
-    this.reading = false;
-    if (this.device.readable?.locked) {
-      await this.reader?.cancel();
+    if (!this.baudrate) {
+      return;
     }
-    await this.waitForUnlock(400);
+    this.reading = false;
+    if (this.device.readable?.locked && this.reader) {
+      // The read loop can release its lock before the driver's cancel promise settles.
+      this.reader.cancel().catch((error) => this.trace("Serial reader cancellation failed: " + error));
+    }
+    await this.waitForUnlock(10);
+    await this.readLoopPromise;
     await this.device.close();
     this.reader = undefined;
+    this.baudrate = 0;
+    this.flushInput();
   }
 }
 

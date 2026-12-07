@@ -44,3 +44,62 @@ test("changeBaud reconnect works for chips without postConnect", async () => {
 
   assert.deepEqual(calls, ["disconnect", "connect", "runStub"]);
 });
+
+/**
+ * Build a loader whose register reads are recorded. The host baud change succeeds.
+ * @param {object} chip Chip description, including UART_DATE_REG_ADDR.
+ * @returns {{ loader: ESPLoader, calls: string[], addrs: number[] }} Loader, side effects, and probed addresses.
+ */
+function makeLoaderThatProbes(chip) {
+  const calls = [];
+  const addrs = [];
+  const transport = {
+    getInfo: () => "fake",
+    changeBaudrate: async () => true,
+    drainInput: async () => calls.push("drainInput"),
+    flushInput: () => calls.push("flushInput"),
+    disconnect: async () => calls.push("disconnect"),
+  };
+  const loader = new ESPLoader({ transport, baudrate: 460800 });
+  loader.IS_STUB = true;
+  loader.chip = chip;
+  loader.command = async () => [0, new Uint8Array(0)];
+  loader.readReg = async (addr) => {
+    addrs.push(addr);
+    return 1;
+  };
+  loader.connect = async () => calls.push("connect");
+  loader.runStub = async () => calls.push("runStub");
+  return { loader, calls, addrs };
+}
+
+test("changeBaud probes the UART date register", async () => {
+  const { loader, calls, addrs } = makeLoaderThatProbes({ UART_DATE_REG_ADDR: 0x500ca08c });
+
+  await loader.changeBaud();
+
+  assert.deepEqual(addrs, [0x500ca08c]);
+  assert.equal(loader.baudrate, 460800);
+  assert.deepEqual(calls, ["drainInput"]);
+});
+
+test("changeBaud probes the magic register when the UART date address is 0", async () => {
+  const { loader, addrs } = makeLoaderThatProbes({ UART_DATE_REG_ADDR: 0 });
+
+  await loader.changeBaud();
+
+  assert.deepEqual(addrs, [loader.CHIP_DETECT_MAGIC_REG_ADDR]);
+});
+
+test("changeBaud does not probe when the host baud change throws", async () => {
+  const { loader, calls, addrs } = makeLoaderThatProbes({ UART_DATE_REG_ADDR: 0x500ca08c });
+  loader.transport.changeBaudrate = async () => {
+    throw new Error("port failed");
+  };
+
+  await loader.changeBaud();
+
+  assert.deepEqual(addrs, []);
+  assert.ok(!calls.includes("drainInput"));
+  assert.deepEqual(calls, ["disconnect", "connect", "runStub"]);
+});

@@ -1616,11 +1616,16 @@ export class ESPLoader {
    * Probe whether the chip still answers a register read.
    * Used after a baud-rate port reopen; sync() is unsuitable because the stub
    * answers SYNC once, not eight times like the ROM.
+   * The chip-detect address can fall inside the flash map (ESP32-P4, ESP32-S31),
+   * so prefer the UART date register when the chip defines one.
+   * @param {number} attempts How many register reads to try.
+   * @returns {Promise<boolean>} True when a read succeeds.
    */
   private async isResponsive(attempts = 2): Promise<boolean> {
+    const probeAddr = this.chip?.UART_DATE_REG_ADDR || this.CHIP_DETECT_MAGIC_REG_ADDR;
     for (let i = 0; i < attempts; i++) {
       try {
-        await this.readReg(this.CHIP_DETECT_MAGIC_REG_ADDR, 500);
+        await this.readReg(probeAddr, 500);
         return true;
       } catch (error) {
         this.debug(`Responsiveness probe failed: ${error}`);
@@ -1642,8 +1647,7 @@ export class ESPLoader {
     const secondArg = this.IS_STUB ? this.romBaudrate : 0;
     const pkt = this._appendArray(this._intToByteArray(this.baudrate), this._intToByteArray(secondArg));
     await this.command(this.ESP_CHANGE_BAUDRATE, pkt);
-    this.info("Changed");
-    this.info("If the chip does not respond to any further commands, consider using a lower baud rate.");
+    this.info("Chip acknowledged the baud-rate change.");
     await sleep(50);
     this.securityInfoCache = null;
 
@@ -1655,16 +1659,20 @@ export class ESPLoader {
       baudChangeError = error;
       this.debug(`Host baud-rate change failed: ${error}`);
     }
-    await this.transport.drainInput();
-
-    if (!baudChangeError && (await this.isResponsive())) {
-      return;
+    if (!baudChangeError) {
+      await this.transport.drainInput();
+      if (await this.isResponsive()) {
+        this.info("Register read confirmed at " + this.baudrate + " baud.");
+        return;
+      }
     }
 
     if (baudChangeError) {
       this.info(`Unable to use ${this.baudrate} baud. Continuing at ${this.romBaudrate} baud.`);
     } else if (portReopened) {
-      this.info(`The board reset while the serial port was reopened. Continuing at ${this.romBaudrate} baud.`);
+      this.info(
+        `No response at ${this.baudrate} baud after reopening the serial port. Reconnecting at ${this.romBaudrate} baud.`,
+      );
     } else {
       this.info(`The board stopped responding after changing baud rate. Continuing at ${this.romBaudrate} baud.`);
     }
