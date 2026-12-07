@@ -51,6 +51,19 @@ await transport.close();
 When bundling, ensure `wasm/esp_flasher.js` and `wasm/esp_flasher.wasm` from the package are
 available to the browser (or pass `factory` / `wasmUrl` into `connectEsp`).
 
+### Flashing an Intel HEX file
+
+A merged `.bin` is one contiguous image, so the bytes between partitions are written too. A sparse Intel HEX file leaves those gaps out. `idf.py merge-bin --format hex` and `esptool merge-bin --format hex` produce that kind of file. `parseIntelHex` splits it into one `{ address, data }` entry per contiguous region. The addresses are the offsets stored in the HEX records, including extended linear and extended segment address records. Pass the segments straight to `writeFlash`. Each segment is programmed on its own, so sectors with no HEX records stay on the device.
+
+`parseIntelHex` throws if two regions share a 4 KiB flash sector, because the erase for each region covers that whole sector. A HEX file built by encoding a padded `merged.bin` still contains the gap bytes, and flashing it writes those partitions too.
+
+```typescript
+import { parseIntelHex, writeFlash } from "esptool-js";
+
+const segments = parseIntelHex(await file.text());
+await writeFlash(esp, segments);
+```
+
 ## Building from source
 
 ### Prerequisites
@@ -110,6 +123,7 @@ Open http://localhost:1234 in Chrome or Edge (Web Serial requires HTTPS or local
 | `connectEsp` / `disconnectEsp` | One connect (stub, ROM, or secure download) plus teardown |
 | `detectFlashSize` | SPI flash size in bytes |
 | `writeFlash` | Multi-image flash write (optional `compress` / `skipVerify`) |
+| `parseIntelHex` | Split a sparse Intel HEX file into `{ address, data }` regions |
 | `eraseFlash` / `eraseRegion` | Chip / region erase |
 | `readFlash` | Read flash into `Uint8Array` |
 | `readMac` / `getTarget` / `getSecurityInfo` | Chip identity |

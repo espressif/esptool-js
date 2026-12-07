@@ -5,6 +5,8 @@ const detectFlashButton = document.getElementById("detectFlashButton") as HTMLBu
 const readMacButton = document.getElementById("readMacButton") as HTMLButtonElement;
 const eraseButton = document.getElementById("eraseButton") as HTMLButtonElement;
 const addFileButton = document.getElementById("addFile") as HTMLButtonElement;
+const addHexFileButton = document.getElementById("addHexFile") as HTMLButtonElement;
+const hexFileInput = document.getElementById("hexFileInput") as HTMLInputElement;
 const programButton = document.getElementById("programButton") as HTMLButtonElement;
 const filesDiv = document.getElementById("files") as HTMLDivElement;
 const terminal = document.getElementById("terminal") as HTMLDivElement;
@@ -28,6 +30,7 @@ import {
   connectEsp,
   disconnectEsp,
   writeFlash,
+  parseIntelHex,
   detectFlashSize,
   eraseFlash,
   readMac,
@@ -369,6 +372,49 @@ disconnectButton.onclick = async () => {
 };
 
 addFileButton.onclick = () => addFileRow();
+
+addHexFileButton.onclick = () => {
+  hexFileInput.value = "";
+  hexFileInput.click();
+};
+
+hexFileInput.addEventListener("change", () => {
+  const file = hexFileInput.files?.[0];
+  hexFileInput.value = "";
+  if (!file) return;
+
+  if (!file.name.toLowerCase().endsWith(".hex")) {
+    showAlert("Add HEX File only accepts .hex files.");
+    return;
+  }
+
+  const reader = new FileReader();
+  reader.onload = (ev: ProgressEvent<FileReader>) => {
+    if (!(ev.target?.result instanceof ArrayBuffer)) {
+      showAlert("Could not read HEX file.");
+      return;
+    }
+    try {
+      const segments = parseIntelHex(new Uint8Array(ev.target.result));
+      if (segments.length === 0) {
+        showAlert("Intel HEX file contains no data.");
+        return;
+      }
+      for (const segment of segments) {
+        addFileRow(segment.address);
+        const row = table.rows[table.rows.length - 1];
+        const fileInput = row.cells[1].childNodes[0] as HTMLInputElement & { data?: Uint8Array };
+        fileInput.data = segment.data;
+        const note = document.createElement("span");
+        note.textContent = ` ${file.name} (${segment.data.length} bytes)`;
+        row.cells[1].appendChild(note);
+      }
+    } catch (e) {
+      showAlert(e instanceof Error ? e.message : String(e));
+    }
+  };
+  reader.readAsArrayBuffer(file);
+});
 
 programButton.onclick = async () => {
   if (!esp) {

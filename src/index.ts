@@ -10,6 +10,8 @@ export { Transport, RxSink, SerialOptions, SerialSignals } from "./transport.js"
 export { connectEsp, disconnectEsp, ConnectEspOptions } from "./cmds/connect.js";
 export { detectFlashSize } from "./cmds/detectFlashSize.js";
 export { writeFlash, WriteFlashOptions, FlashImage } from "./cmds/writeFlash.js";
+export { parseIntelHex } from "./image/intelHex.js";
+export type { IntelHexSegment } from "./image/intelHex.js";
 export { eraseFlash, eraseRegion } from "./cmds/eraseFlash.js";
 export { readFlash, ReadFlashOptions } from "./cmds/readFlash.js";
 export { readMac } from "./cmds/readMac.js";

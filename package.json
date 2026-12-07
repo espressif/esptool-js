@@ -30,7 +30,7 @@
     "lint": "eslint .",
     "lintAndFix": "eslint . --fix",
     "prepare": "npm run build:js",
-    "test": "node --test test/*.test.mjs",
+    "test": "node --test test/*.test.mjs test/intel-hex.test.js",
     "prepublishOnly": "npm run test && npm run lint"
   },
   "repository": {
