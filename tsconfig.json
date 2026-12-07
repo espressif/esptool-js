@@ -12,7 +12,7 @@
     "noImplicitReturns": true,
     "forceConsistentCasingInFileNames": true,
     "lib": ["ES2020", "DOM"],
-    "types": ["w3c-web-serial"],
+    "types": ["w3c-web-serial", "w3c-web-usb"],
     "importHelpers": true,
     "resolveJsonModule": true,
     "strict": true

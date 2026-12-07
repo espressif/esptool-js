@@ -131,7 +131,7 @@ Open http://localhost:1234 in Chrome or Edge (Web Serial requires HTTPS or local
 | `readRegister` / `writeRegister` | Register access |
 | `loadRam` | RAM download + jump to entrypoint |
 | `resetChip` | Hard reset target |
-| `verifyFlash` | Verify a region against a 16-byte MD5 (sent as 32 hex characters) |
+| `verifyFlash` | Verify an image at an address. Hashes it with `md5` unless a 16-byte digest is passed |
 
 ## License
 

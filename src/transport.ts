@@ -28,6 +28,20 @@ export type SerialSignals = {
 };
 
 /**
+ * What Transport needs from a serial device. Web Serial's SerialPort satisfies
+ * this. WebUSBSerialPort adds setBaudRate so a CH340 can change baud in place.
+ */
+export interface FlasherPort {
+  readable: ReadableStream<Uint8Array> | null;
+  writable: WritableStream<Uint8Array> | null;
+  open(options: SerialOptions & { baudRate: number }): Promise<void>;
+  close(): Promise<void>;
+  setSignals(signals: SerialSignals): Promise<void>;
+  getInfo(): SerialPortInfo;
+  setBaudRate?: (baudRate: number) => Promise<void>;
+}
+
+/**
  * Web Serial transport adapted for the esp-serial-flasher WASM port.
  * Owns port lifecycle, the background RX loop, and baud reconfigure.
  */
@@ -46,7 +60,7 @@ export class Transport {
   private deviceLost = false;
   private disconnectHandler: ((event: Event) => void) | null = null;
 
-  constructor(public device: SerialPort) {}
+  constructor(public device: FlasherPort) {}
 
   /**
    * Request a serial port from the user (Web Serial).
@@ -102,7 +116,7 @@ export class Transport {
    * Caller must open() again after updating.
    * @param newDevice
    */
-  updateDevice(newDevice: SerialPort): void {
+  updateDevice(newDevice: FlasherPort): void {
     this.device = newDevice;
   }
 
@@ -142,15 +156,17 @@ export class Transport {
       // Some adapters do not support signal control.
     }
 
-    this.disconnectHandler = (event: Event) => {
-      if (event.target === this.device) {
-        // Latched for reacquire(): the event fires even when the device returns
-        // too quickly for a poll of getPorts() to ever observe it missing.
-        this.deviceLost = true;
-        this.onDeviceLostCallback?.();
-      }
-    };
-    navigator.serial.addEventListener("disconnect", this.disconnectHandler);
+    if (navigator.serial) {
+      this.disconnectHandler = (event: Event) => {
+        if (event.target === (this.device as unknown as EventTarget)) {
+          // Latched for reacquire(): the event fires even when the device returns
+          // too quickly for a poll of getPorts() to ever observe it missing.
+          this.deviceLost = true;
+          this.onDeviceLostCallback?.();
+        }
+      };
+      navigator.serial.addEventListener("disconnect", this.disconnectHandler);
+    }
 
     this.clearRx();
     this.startBackgroundReader();
@@ -302,6 +318,12 @@ export class Transport {
     if (this.baudrate === newBaud) {
       return;
     }
+    if (typeof this.device.setBaudRate === "function") {
+      await this.device.setBaudRate(newBaud);
+      this.baudrate = newBaud;
+      this.clearRx();
+      return;
+    }
     try {
       await this.writeChain;
     } catch {
@@ -414,7 +436,7 @@ export class Transport {
     await this.stopBackgroundReader();
     await this.releaseWriter(true);
 
-    if (this.disconnectHandler) {
+    if (this.disconnectHandler && navigator.serial) {
       navigator.serial.removeEventListener("disconnect", this.disconnectHandler);
       this.disconnectHandler = null;
     }
@@ -432,7 +454,7 @@ export class Transport {
     await this.releaseWriter(true);
     this.clearRx();
 
-    if (this.disconnectHandler) {
+    if (this.disconnectHandler && navigator.serial) {
       navigator.serial.removeEventListener("disconnect", this.disconnectHandler);
       this.disconnectHandler = null;
     }

@@ -6,6 +6,8 @@
  */
 
 export { Transport, RxSink, SerialOptions, SerialSignals } from "./transport.js";
+export type { FlasherPort } from "./transport.js";
+export { WebUSBSerialPort } from "./webusb.js";
 
 export { connectEsp, disconnectEsp, ConnectEspOptions } from "./cmds/connect.js";
 export { detectFlashSize } from "./cmds/detectFlashSize.js";
@@ -22,6 +24,7 @@ export { readRegister, writeRegister } from "./cmds/registers.js";
 export { loadRam, LoadRamOptions } from "./cmds/loadRam.js";
 export { resetChip } from "./cmds/resetChip.js";
 export { verifyFlash } from "./cmds/verifyFlash.js";
+export { md5 } from "./md5.js";
 export {
   EspDevice,
   EspConnectionMode,

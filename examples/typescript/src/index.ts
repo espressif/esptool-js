@@ -22,11 +22,13 @@ const maxRetriesInput = document.getElementById("maxRetries") as HTMLInputElemen
 const consoleStartButton = document.getElementById("consoleStartButton") as HTMLButtonElement;
 const consoleStopButton = document.getElementById("consoleStopButton") as HTMLButtonElement;
 const resetButton = document.getElementById("resetButton") as HTMLButtonElement;
+const useWebUsb = document.getElementById("useWebUsb") as HTMLInputElement;
 const lblConsoleBaudrate = document.getElementById("lblConsoleBaudrate") as HTMLLabelElement;
 const lblConsoleFor = document.getElementById("lblConsoleFor") as HTMLLabelElement;
 
 import {
   Transport,
+  WebUSBSerialPort,
   connectEsp,
   disconnectEsp,
   writeFlash,
@@ -260,15 +262,23 @@ async function setupDeviceLostCallback() {
   });
 }
 
+async function requestTransport(): Promise<Transport> {
+  if (useWebUsb.checked) {
+    const port = await WebUSBSerialPort.requestPort();
+    deviceInfo = port.getInfo();
+    return new Transport(port.asSerialPort());
+  }
+  if (!serialLib) {
+    throw new Error("Web Serial is not supported in this browser.");
+  }
+  const port = (await serialLib.requestPort()) as SerialPort;
+  deviceInfo = port.getInfo();
+  return new Transport(port);
+}
+
 connectButton.onclick = async () => {
   try {
-    if (!serialLib) {
-      showAlert("Web Serial is not supported in this browser.");
-      return;
-    }
-    const port = (await serialLib.requestPort()) as SerialPort;
-    transport = new Transport(port);
-    deviceInfo = port.getInfo();
+    transport = await requestTransport();
     logLine("Opening serial port at 115200...");
     await transport.open(115200);
 
@@ -457,7 +467,7 @@ programButton.onclick = async () => {
 
 consoleStartButton.onclick = async () => {
   try {
-    if (!serialLib) {
+    if (!useWebUsb.checked && !serialLib) {
       showAlert("Web Serial is not supported in this browser.");
       return;
     }
@@ -480,9 +490,7 @@ consoleStartButton.onclick = async () => {
         // ignore
       }
     } else {
-      const port = (await serialLib.requestPort()) as SerialPort;
-      transport = new Transport(port);
-      deviceInfo = port.getInfo();
+      transport = await requestTransport();
     }
 
     await setupDeviceLostCallback();

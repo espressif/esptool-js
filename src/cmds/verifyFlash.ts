@@ -1,5 +1,6 @@
 import type { EspDevice } from "../wasm/bindings.js";
-import { EspLoaderError, FlasherError, checkResult, session } from "../wasm/bindings.js";
+import { checkResult, session } from "../wasm/bindings.js";
+import { md5 } from "../md5.js";
 
 /** esp_loader_flash_verify_known_md5 compares MD5_SIZE_ROM (32) lowercase hex chars. */
 export const MD5_HEX_LENGTH = 32;
@@ -23,20 +24,23 @@ function hexDigit(nibble: number): number {
 }
 
 /**
- * Verify flash contents against a known 16-byte MD5 digest.
- * Mirrors esptool.cmds.verify_flash for a single region.
+ * Verify flash contents against the image.
+ * The digest is `md5Digest` when that is 16 bytes, otherwise `md5(image)`.
  * @param esp
  * @param address
- * @param size
- * @param md5
+ * @param image Bytes that should be at `address`. The region length is `image.length`.
+ * @param md5Digest Optional 16-byte digest. When omitted, the image is hashed with `md5`.
  */
-export async function verifyFlash(esp: EspDevice, address: number, size: number, md5: Uint8Array): Promise<void> {
-  if (md5.length !== 16) {
-    throw new FlasherError(EspLoaderError.InvalidParam, "MD5 must be 16 raw bytes");
-  }
+export async function verifyFlash(
+  esp: EspDevice,
+  address: number,
+  image: Uint8Array,
+  md5Digest?: Uint8Array,
+): Promise<void> {
+  const digest = md5Digest?.length === 16 ? md5Digest : md5(image);
   const { module, exports, scratch, loader } = session(esp);
-  const encoded = md5DigestToHex(md5);
+  const encoded = md5DigestToHex(digest);
   const ptr = scratch.payloadBuffer(encoded.length);
   module.HEAPU8.set(encoded, ptr);
-  checkResult(await exports.flashVerifyKnownMd5(loader, address, size, ptr), "verifyFlash");
+  checkResult(await exports.flashVerifyKnownMd5(loader, address, image.length, ptr), "verifyFlash");
 }

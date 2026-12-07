@@ -30,7 +30,7 @@
     "lint": "eslint .",
     "lintAndFix": "eslint . --fix",
     "prepare": "npm run build:js",
-    "test": "node --test test/*.test.mjs test/intel-hex.test.js",
+    "test": "node --test test/*.test.mjs test/intel-hex.test.js test/md5.test.js",
     "prepublishOnly": "npm run test && npm run lint"
   },
   "repository": {
@@ -53,6 +53,7 @@
     "@rollup/plugin-node-resolve": "^16.0.3",
     "@rollup/plugin-terser": "^1.0.0",
     "@types/w3c-web-serial": "^1.0.8",
+    "@types/w3c-web-usb": "^1.0.14",
     "@typescript-eslint/eslint-plugin": "^8.72.2",
     "@typescript-eslint/parser": "^8.72.2",
     "eslint": "^10.8.1",
