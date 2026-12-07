@@ -16,33 +16,18 @@
   "parcelIgnore": [
     "./docs/.+"
   ],
-  "alias": {
-    "esp-flasher-stub/esp32.json": "../../node_modules/esp-flasher-stub/stubs/esp32.json",
-    "esp-flasher-stub/esp32c2.json": "../../node_modules/esp-flasher-stub/stubs/esp32c2.json",
-    "esp-flasher-stub/esp32c3.json": "../../node_modules/esp-flasher-stub/stubs/esp32c3.json",
-    "esp-flasher-stub/esp32c5.json": "../../node_modules/esp-flasher-stub/stubs/esp32c5.json",
-    "esp-flasher-stub/esp32c6.json": "../../node_modules/esp-flasher-stub/stubs/esp32c6.json",
-    "esp-flasher-stub/esp32c61.json": "../../node_modules/esp-flasher-stub/stubs/esp32c61.json",
-    "esp-flasher-stub/esp32h2.json": "../../node_modules/esp-flasher-stub/stubs/esp32h2.json",
-    "esp-flasher-stub/esp32h4.json": "../../node_modules/esp-flasher-stub/stubs/esp32h4.json",
-    "esp-flasher-stub/esp32h21.json": "../../node_modules/esp-flasher-stub/stubs/esp32h21.json",
-    "esp-flasher-stub/esp32p4.json": "../../node_modules/esp-flasher-stub/stubs/esp32p4.json",
-    "esp-flasher-stub/esp32p4-rev1.json": "../../node_modules/esp-flasher-stub/stubs/esp32p4-rev1.json",
-    "esp-flasher-stub/esp32s2.json": "../../node_modules/esp-flasher-stub/stubs/esp32s2.json",
-    "esp-flasher-stub/esp32s3.json": "../../node_modules/esp-flasher-stub/stubs/esp32s3.json",
-    "esp-flasher-stub/esp32s31.json": "../../node_modules/esp-flasher-stub/stubs/esp32s31.json",
-    "esp-flasher-stub/esp8266.json": "../../node_modules/esp-flasher-stub/stubs/esp8266.json"
-  },
   "author": "",
   "license": "ISC",
   "devDependencies": {
-    "@types/w3c-web-usb": "^1.0.10",
-    "cross-env": "^7.0.3",
+    "@types/w3c-web-usb": "^1.0.14",
+    "@types/web": "^0.0.354",
+    "cross-env": "^10.1.0",
     "npm-run-all": "^4.1.5",
-    "parcel": "^2.8.3",
-    "parcel-resolver-ignore": "^2.1.5",
-    "shx": "^0.3.4",
-    "typescript": "^4.9.4",
+    "parcel": "^2.16.4",
+    "parcel-resolver-ignore": "^2.2.1",
+    "process": "^0.11.10",
+    "shx": "^0.4.0",
+    "typescript": "^6.0.3",
     "web-serial-polyfill": "^1.0.15"
   }
 }

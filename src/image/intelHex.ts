@@ -1,5 +1,3 @@
-import { ESPError } from "../types/error.js";
-
 /** Flash sector size used by esptool when checking Intel HEX regions for overlap. */
 const FLASH_SECTOR_SIZE = 0x1000;
 
@@ -43,11 +41,11 @@ interface PendingSegment {
  */
 function parseRecord(line: string, lineNumber: number): HexRecord {
   if (!line.startsWith(":")) {
-    throw new ESPError(`Intel HEX line ${lineNumber} does not start with ':'`);
+    throw new Error(`Intel HEX line ${lineNumber} does not start with ':'`);
   }
   const raw = line.slice(1);
   if (raw.length < 10 || raw.length % 2 !== 0 || !/^[0-9A-Fa-f]+$/.test(raw)) {
-    throw new ESPError(`Intel HEX line ${lineNumber} is not a valid record`);
+    throw new Error(`Intel HEX line ${lineNumber} is not a valid record`);
   }
 
   const bytes = new Uint8Array(raw.length / 2);
@@ -57,7 +55,7 @@ function parseRecord(line: string, lineNumber: number): HexRecord {
 
   const length = bytes[0];
   if (bytes.length !== length + 5) {
-    throw new ESPError(`Intel HEX line ${lineNumber} length does not match the record`);
+    throw new Error(`Intel HEX line ${lineNumber} length does not match the record`);
   }
 
   let sum = 0;
@@ -65,7 +63,7 @@ function parseRecord(line: string, lineNumber: number): HexRecord {
     sum = (sum + bytes[i]) & 0xff;
   }
   if (sum !== 0) {
-    throw new ESPError(`Intel HEX checksum mismatch at line ${lineNumber}`);
+    throw new Error(`Intel HEX checksum mismatch at line ${lineNumber}`);
   }
 
   return {
@@ -95,7 +93,7 @@ function segmentsFromMap(bytes: Map<number, number>): IntelHexSegment[] {
     for (let i = 0; i < data.length; i++) {
       const value = bytes.get(start + i);
       if (value === undefined) {
-        throw new ESPError(`Intel HEX internal error: missing byte at 0x${(start + i).toString(16)}`);
+        throw new Error(`Intel HEX internal error: missing byte at 0x${(start + i).toString(16)}`);
       }
       data[i] = value;
     }
@@ -143,7 +141,7 @@ function assertNoSectorOverlap(segments: IntelHexSegment[]): void {
     const sectorStart = segment.address & ~(FLASH_SECTOR_SIZE - 1);
     const sectorEnd = ((segment.address + segment.data.length + FLASH_SECTOR_SIZE - 1) & ~(FLASH_SECTOR_SIZE - 1)) - 1;
     if (sectorStart < occupiedUntil) {
-      throw new ESPError(
+      throw new Error(
         `Detected overlap at address: 0x${segment.address.toString(16)} ` +
           `(regions share a ${FLASH_SECTOR_SIZE} byte flash sector)`,
       );
@@ -233,7 +231,7 @@ export function parseIntelHex(input: string | Uint8Array): IntelHexSegment[] {
       continue;
     }
     if (sawEof) {
-      throw new ESPError(`Intel HEX data after end-of-file record at line ${i + 1}`);
+      throw new Error(`Intel HEX data after end-of-file record at line ${i + 1}`);
     }
 
     const record = parseRecord(line, i + 1);
@@ -246,7 +244,7 @@ export function parseIntelHex(input: string | Uint8Array): IntelHexSegment[] {
         break;
       case 0x02: {
         if (record.data.length !== 2) {
-          throw new ESPError(`Intel HEX extended segment address at line ${i + 1} must be 2 bytes`);
+          throw new Error(`Intel HEX extended segment address at line ${i + 1} must be 2 bytes`);
         }
         const segment = (record.data[0] << 8) | record.data[1];
         base = segment << 4;
@@ -257,14 +255,14 @@ export function parseIntelHex(input: string | Uint8Array): IntelHexSegment[] {
         break;
       case 0x04: {
         if (record.data.length !== 2) {
-          throw new ESPError(`Intel HEX extended linear address at line ${i + 1} must be 2 bytes`);
+          throw new Error(`Intel HEX extended linear address at line ${i + 1} must be 2 bytes`);
         }
         const upper = (record.data[0] << 8) | record.data[1];
         base = upper << 16;
         break;
       }
       default:
-        throw new ESPError(`Intel HEX unsupported record type 0x${record.type.toString(16)} at line ${i + 1}`);
+        throw new Error(`Intel HEX unsupported record type 0x${record.type.toString(16)} at line ${i + 1}`);
     }
   }
 

@@ -1,35 +1,36 @@
-export { ESPLoader, ESPRESSIF_VID, USB_JTAG_SERIAL_PID } from "./esploader.js";
-export type { FlashReadCallback } from "./esploader.js";
-export {
-  ESPError,
-  TimeoutError,
-  UnsupportedCommandError,
-  UnexpectedChipIdError,
-  UnexpectedChipMagicError,
-  MissingChipIdError,
-} from "./types/error.js";
-export { SECURITY_INFO_FLAG_MAP } from "./types/securityInfo.js";
-export type { SecurityInfo, ParsedSecurityFlags, SecurityInfoFlagName } from "./types/securityInfo.js";
-export {
-  ClassicReset,
-  CustomReset,
-  HardReset,
-  UsbJtagSerialReset,
-  validateCustomResetStringSequence,
-} from "./reset.js";
-export type { ResetConstructors, ResetStrategy } from "./reset.js";
-export { ROM } from "./targets/rom.js";
-export type { MemoryMapEntry } from "./targets/rom.js";
-export { Transport } from "./webserial.js";
-export type { SerialOptions, BaudRateConfigurablePort } from "./webserial.js";
-export { decodeBase64Data, getStubJsonByChipName } from "./stubFlasher.js";
-export type { Stub } from "./stubFlasher.js";
-export type { LoaderOptions } from "./types/loaderOptions.js";
-export type { FlashOptions } from "./types/flashOptions.js";
+/**
+ * Public API.
+ *
+ * Domain operations and the types their signatures mention. The WASM module,
+ * scratch allocator and raw cwrap surface stay internal.
+ */
+
+export { Transport, RxSink, SerialOptions, SerialSignals } from "./transport.js";
+export type { FlasherPort } from "./transport.js";
+export { WebUSBSerialPort } from "./webusb.js";
+
+export { connectEsp, disconnectEsp, ConnectEspOptions } from "./cmds/connect.js";
+export { detectFlashSize } from "./cmds/detectFlashSize.js";
+export { writeFlash, WriteFlashOptions, FlashImage } from "./cmds/writeFlash.js";
 export { parseIntelHex } from "./image/intelHex.js";
 export type { IntelHexSegment } from "./image/intelHex.js";
-export type { IEspLoaderTerminal } from "./types/loaderTerminal.js";
-export type { Before, After } from "./types/resetModes.js";
-export type { FlashModeValues, FlashSizeValues, FlashFreqValues } from "./types/arguments.js";
-export { WebUSBSerialPort } from "./webusb.js";
-export { bstrToUi8 } from "./util.js";
+export { eraseFlash, eraseRegion } from "./cmds/eraseFlash.js";
+export { readFlash, ReadFlashOptions } from "./cmds/readFlash.js";
+export { readMac } from "./cmds/readMac.js";
+export { getTarget } from "./cmds/getTarget.js";
+export { getSecurityInfo } from "./cmds/getSecurityInfo.js";
+export { getChipInfo, formatChipInfo, ChipInfo } from "./cmds/getChipInfo.js";
+export { readRegister, writeRegister } from "./cmds/registers.js";
+export { loadRam, LoadRamOptions } from "./cmds/loadRam.js";
+export { resetChip } from "./cmds/resetChip.js";
+export { verifyFlash } from "./cmds/verifyFlash.js";
+export { md5 } from "./md5.js";
+export {
+  EspDevice,
+  EspConnectionMode,
+  FlasherError,
+  EspLoaderError,
+  TargetChip,
+  SecurityInfo,
+  LogFn,
+} from "./wasm/bindings.js";

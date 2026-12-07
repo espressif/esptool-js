@@ -44,8 +44,8 @@ export function md5(data: Uint8Array): Uint8Array {
     let c = c0;
     let d = d0;
     for (let i = 0; i < 64; i++) {
-      let f = 0;
-      let g = 0;
+      let f: number;
+      let g: number;
       if (i < 16) {
         f = (b & c) | (~b & d);
         g = i;

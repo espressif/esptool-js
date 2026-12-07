@@ -1,5 +1,8 @@
-import { BaudRateConfigurablePort, SerialOptions } from "./webserial.js";
-import { sleep } from "./util.js";
+import type { FlasherPort, SerialOptions, SerialSignals } from "./transport.js";
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 const WCH_VID = 0x1a86;
 const CH343_PID = 0x55d3;
@@ -96,9 +99,11 @@ export class WebUSBSerialPort {
     try {
       await this.usbDevice.claimInterface(this.interfaceNumber);
     } catch (error) {
-      throw new Error(
+      const failure = new Error(
         `Unable to claim the CH340 USB interface. On desktop OS the kernel driver often owns the device. ${error}`,
       );
+      (failure as Error & { cause: unknown }).cause = error;
+      throw failure;
     }
 
     await this.vendorOut(CH340_INIT, 0, 0);
@@ -136,7 +141,7 @@ export class WebUSBSerialPort {
    * @param {boolean} [signals.dataTerminalReady] DTR line.
    * @param {boolean} [signals.requestToSend] RTS line.
    */
-  async setSignals(signals: { dataTerminalReady?: boolean; requestToSend?: boolean }) {
+  async setSignals(signals: SerialSignals) {
     if (signals.dataTerminalReady !== undefined) {
       this.currentDtr = signals.dataTerminalReady;
     }
@@ -170,11 +175,11 @@ export class WebUSBSerialPort {
   }
 
   /**
-   * Use with Transport, which is typed against the Web Serial SerialPort.
-   * @returns {BaudRateConfigurablePort} This adapter as a SerialPort-like object.
+   * Use with Transport. setBaudRate lets reconfigureBaud change baud in place.
+   * @returns {FlasherPort} This adapter as the transport's port.
    */
-  asSerialPort(): BaudRateConfigurablePort {
-    return this as unknown as BaudRateConfigurablePort;
+  asSerialPort(): FlasherPort {
+    return this;
   }
 
   /**
@@ -279,7 +284,7 @@ export class WebUSBSerialPort {
         if (!this.usbDevice.opened) {
           throw new Error("CH340 device is not open");
         }
-        const result = await this.usbDevice.transferOut(endpointOut, chunk);
+        const result = await this.usbDevice.transferOut(endpointOut, new Uint8Array(chunk));
         assertTransferOk(result, "bulk OUT");
       },
     });
