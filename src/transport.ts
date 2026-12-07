@@ -59,6 +59,17 @@ export class Transport {
   /** Set by the disconnect event; cleared once reacquire() has acted on it. */
   private deviceLost = false;
   private disconnectHandler: ((event: Event) => void) | null = null;
+  /** Undefined until open(), setSignals(), or hardReset() has set RTS. A reopen then leaves the line alone. */
+  private rtsState: boolean | undefined = undefined;
+  private dtrState = false;
+  /** Options from the last open(), reused when the port is reopened at a new baud. */
+  private serialOptions: SerialOptions = {
+    dataBits: 8,
+    stopBits: 1,
+    parity: "none",
+    bufferSize: 1024 * 1024,
+    flowControl: "none",
+  };
 
   constructor(public device: FlasherPort) {}
 
@@ -141,17 +152,19 @@ export class Transport {
     // A disconnect latched while no session was running says nothing about the
     // device we are opening now.
     this.deviceLost = false;
-    await this.device.open({
-      baudRate,
+    this.serialOptions = {
       dataBits: options.dataBits ?? 8,
       stopBits: options.stopBits ?? 1,
       parity: options.parity ?? "none",
       bufferSize: options.bufferSize ?? 1024 * 1024,
       flowControl: options.flowControl ?? "none",
-    });
+    };
+    // A failed signal write must not look like RTS was set, or the next reopen would drive the lines.
+    this.rtsState = undefined;
+    await this.device.open(this.openOptions(baudRate));
 
     try {
-      await this.device.setSignals({ dataTerminalReady: false, requestToSend: false });
+      await this.setSignals({ dataTerminalReady: false, requestToSend: false });
     } catch {
       // Some adapters do not support signal control.
     }
@@ -228,19 +241,58 @@ export class Transport {
       return;
     }
     this.backgroundReading = false;
+    const pending = this.readLoopPromise;
     if (this.reader) {
+      // The read loop can release its lock before the driver's cancel promise settles.
       try {
-        await this.reader.cancel();
+        this.reader.cancel().catch(() => {
+          // The loop releases the reader in finally even when cancel fails.
+        });
       } catch {
         // ignore
       }
     }
-    if (this.readLoopPromise) {
+    await this.waitForStreamsToUnlock();
+    if (pending) {
       try {
-        await this.readLoopPromise;
+        await pending;
       } catch {
         // ignore
       }
+    }
+  }
+
+  /**
+   * Wait until the readable and writable streams are unlocked.
+   * Gives up after 2 seconds so a stuck reader cannot block close() forever.
+   */
+  private async waitForStreamsToUnlock(): Promise<void> {
+    const deadline = Date.now() + 2000;
+    while (this.device.readable?.locked || this.device.writable?.locked) {
+      if (Date.now() >= deadline) {
+        throw new Error("Serial streams did not unlock before closing the port");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+
+  private openOptions(baudRate: number): SerialOptions & { baudRate: number } {
+    return {
+      baudRate,
+      dataBits: this.serialOptions.dataBits ?? 8,
+      stopBits: this.serialOptions.stopBits ?? 1,
+      parity: this.serialOptions.parity ?? "none",
+      bufferSize: this.serialOptions.bufferSize ?? 1024 * 1024,
+      flowControl: this.serialOptions.flowControl ?? "none",
+    };
+  }
+
+  private rememberLines(signals: SerialSignals): void {
+    if (signals.dataTerminalReady !== undefined) {
+      this.dtrState = signals.dataTerminalReady;
+    }
+    if (signals.requestToSend !== undefined) {
+      this.rtsState = signals.requestToSend;
     }
   }
 
@@ -295,6 +347,7 @@ export class Transport {
 
   async setSignals(signals: SerialSignals): Promise<void> {
     await this.device.setSignals(signals);
+    this.rememberLines(signals);
   }
 
   /**
@@ -304,14 +357,15 @@ export class Transport {
    * @param resetHoldMs
    */
   async hardReset(resetHoldMs = 100): Promise<void> {
-    await this.device.setSignals({ dataTerminalReady: false, requestToSend: true });
+    await this.setSignals({ dataTerminalReady: false, requestToSend: true });
     await new Promise((resolve) => setTimeout(resolve, resetHoldMs));
-    await this.device.setSignals({ dataTerminalReady: false, requestToSend: false });
+    await this.setSignals({ dataTerminalReady: false, requestToSend: false });
     this.clearRx();
   }
 
   /**
-   * Change baud rate without toggling DTR/RTS (avoids resetting a running stub).
+   * Change host baud. setBaudRate changes the rate in place.
+   * A port reopen restores RTS and then DTR so the auto-reset circuit does not power-cycle the chip.
    * @param newBaud
    */
   async reconfigureBaud(newBaud: number): Promise<void> {
@@ -336,15 +390,13 @@ export class Transport {
       await this.stopBackgroundReader();
       this.clearRx();
       await this.device.close();
-      await this.device.open({
-        baudRate: newBaud,
-        dataBits: 8,
-        stopBits: 1,
-        parity: "none",
-        flowControl: "none",
-        bufferSize: 1024 * 1024,
-      });
+      await this.device.open(this.openOptions(newBaud));
       this.clearRx();
+      if (this.rtsState !== undefined && this.serialOptions.flowControl !== "hardware") {
+        // Restore RTS before DTR. Releasing DTR first can assert reset on auto-reset circuits.
+        await this.setSignals({ requestToSend: this.rtsState });
+        await this.setSignals({ dataTerminalReady: this.dtrState });
+      }
       this.startBackgroundReader();
       this.baudrate = newBaud;
     } finally {
@@ -433,8 +485,9 @@ export class Transport {
    * observers and baud rate so a reacquire() can resume the same session.
    */
   private async releaseDevice(): Promise<void> {
-    await this.stopBackgroundReader();
+    // Drop the writer before the unlock wait, or a held write lock fails the deadline.
     await this.releaseWriter(true);
+    await this.stopBackgroundReader();
 
     if (this.disconnectHandler && navigator.serial) {
       navigator.serial.removeEventListener("disconnect", this.disconnectHandler);
@@ -450,8 +503,9 @@ export class Transport {
 
   async close(): Promise<void> {
     this.rxObservers.clear();
-    await this.stopBackgroundReader();
+    // Drop the writer before the unlock wait, or a held write lock fails the deadline.
     await this.releaseWriter(true);
+    await this.stopBackgroundReader();
     this.clearRx();
 
     if (this.disconnectHandler && navigator.serial) {

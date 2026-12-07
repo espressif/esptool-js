@@ -25,6 +25,7 @@
     "npm-run-all": "^4.1.5",
     "parcel": "^2.16.4",
     "parcel-resolver-ignore": "^2.2.1",
+    "process": "^0.11.10",
     "shx": "^0.4.0",
     "typescript": "^6.0.3",
     "web-serial-polyfill": "^1.0.15"
