@@ -1999,7 +1999,9 @@ export class ESPLoader {
       }
       let seq = 0;
       let bytesSent = 0;
-      const totalBytes = image.length;
+      // Progress is reported in image bytes, not compressed bytes, so that
+      // written/total match the file and the flash offsets being written.
+      const totalBytes = uncsize;
       if (options.reportProgress) options.reportProgress(i, 0, totalBytes);
 
       let d = new Date();
@@ -2066,7 +2068,9 @@ export class ESPLoader {
         bytesSent += block.length;
         imageOffset += blockSize;
         seq++;
-        if (options.reportProgress) options.reportProgress(i, bytesSent, totalBytes);
+        if (options.reportProgress) {
+          options.reportProgress(i, options.compress ? totalLenUncompressed : bytesSent, totalBytes);
+        }
       }
       if (this.IS_STUB) {
         if (options.compress) {
