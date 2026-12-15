@@ -630,9 +630,12 @@ class Transport {
    * serial-port implementation provides one.
    * @param {number} baud New baud rate.
    * @param {SerialOptions} serialOptions Options to preserve when a reopen is required.
+   * @param {boolean} restoreSignals When false, leave RTS and DTR alone after a reopen.
+   * Native USB-OTG uses those lines as CDC control signals, and forcing DTR false drops the device.
+   * UART adapters pass true so the auto-reset circuit is restored RTS, then DTR.
    * @returns {boolean} True when the port had to be closed and reopened.
    */
-  async changeBaudrate(baud: number, serialOptions: SerialOptions = {}): Promise<boolean> {
+  async changeBaudrate(baud: number, serialOptions: SerialOptions = {}, restoreSignals = true): Promise<boolean> {
     const configurableDevice = this.device as BaudRateConfigurablePort;
     if (typeof configurableDevice.setBaudRate === "function") {
       if (this.tracing) {
@@ -650,7 +653,7 @@ class Transport {
     const dtr = this._DTR_state;
     await this.disconnect();
     await this.connect(baud, serialOptions);
-    if (rts !== undefined && serialOptions.flowControl !== "hardware") {
+    if (restoreSignals && rts !== undefined && serialOptions.flowControl !== "hardware") {
       // Restore RTS before DTR. Releasing DTR first can assert reset on auto-reset circuits.
       await this.device.setSignals({ requestToSend: rts });
       await this.setDTR(dtr);

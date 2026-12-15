@@ -12,6 +12,8 @@ function makeLoaderThatLosesTheBoard() {
   const calls = [];
   const transport = {
     getInfo: () => "fake",
+    getVid: () => undefined,
+    getPid: () => undefined,
     changeBaudrate: async () => true, // the port was reopened
     drainInput: async () => {},
     flushInput: () => {},
@@ -48,14 +50,21 @@ test("changeBaud reconnect works for chips without postConnect", async () => {
 /**
  * Build a loader whose register reads are recorded. The host baud change succeeds.
  * @param {object} chip Chip description, including UART_DATE_REG_ADDR.
- * @returns {{ loader: ESPLoader, calls: string[], addrs: number[] }} Loader, side effects, and probed addresses.
+ * @param {{ vid?: number, pid?: number }} [ids] USB ids reported by the port. Omitted ids are unknown.
+ * @returns {{ loader: ESPLoader, calls: string[], addrs: number[], restoreFlags: boolean[] }} Loader and recorded calls.
  */
-function makeLoaderThatProbes(chip) {
+function makeLoaderThatProbes(chip, ids = {}) {
   const calls = [];
   const addrs = [];
+  const restoreFlags = [];
   const transport = {
     getInfo: () => "fake",
-    changeBaudrate: async () => true,
+    getVid: () => ids.vid,
+    getPid: () => ids.pid,
+    changeBaudrate: async (_baud, _options, restoreSignals = true) => {
+      restoreFlags.push(restoreSignals);
+      return true;
+    },
     drainInput: async () => calls.push("drainInput"),
     flushInput: () => calls.push("flushInput"),
     disconnect: async () => calls.push("disconnect"),
@@ -70,17 +79,31 @@ function makeLoaderThatProbes(chip) {
   };
   loader.connect = async () => calls.push("connect");
   loader.runStub = async () => calls.push("runStub");
-  return { loader, calls, addrs };
+  return { loader, calls, addrs, restoreFlags };
 }
 
 test("changeBaud probes the UART date register", async () => {
-  const { loader, calls, addrs } = makeLoaderThatProbes({ UART_DATE_REG_ADDR: 0x500ca08c });
+  const { loader, calls, addrs, restoreFlags } = makeLoaderThatProbes({ UART_DATE_REG_ADDR: 0x500ca08c });
 
   await loader.changeBaud();
 
   assert.deepEqual(addrs, [0x500ca08c]);
+  assert.deepEqual(restoreFlags, [true]);
   assert.equal(loader.baudrate, 460800);
   assert.deepEqual(calls, ["drainInput"]);
+});
+
+test("changeBaud on USB-OTG leaves control lines alone and probes the magic register", async () => {
+  const { loader, addrs, restoreFlags } = makeLoaderThatProbes(
+    { UART_DATE_REG_ADDR: 0x500ca08c, IMAGE_CHIP_ID: 18 },
+    { vid: 0x303a, pid: 0x0012 },
+  );
+
+  await loader.changeBaud();
+
+  assert.deepEqual(addrs, [loader.CHIP_DETECT_MAGIC_REG_ADDR]);
+  assert.deepEqual(restoreFlags, [false]);
+  assert.equal(loader.baudrate, 460800);
 });
 
 test("changeBaud probes the magic register when the UART date address is 0", async () => {

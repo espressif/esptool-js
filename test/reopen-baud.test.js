@@ -70,6 +70,19 @@ test("reopen after classic reset restores RTS, then DTR, as separate transfers",
   assert.deepEqual(port.calls, ["close", "open:921600", "RTS=0", "DTR=0"]);
 });
 
+test("USB-OTG reopen leaves RTS and DTR alone", async () => {
+  const port = makePort();
+  const transport = new Transport(port);
+  await transport.connect(115200);
+  await new ClassicReset(transport, 1).reset();
+  port.calls.length = 0;
+
+  const reopened = await transport.changeBaudrate(921600, {}, false);
+
+  assert.equal(reopened, true);
+  assert.deepEqual(port.calls, ["close", "open:921600"]);
+});
+
 test("reopen with hardware flow control does not touch RTS or DTR", async () => {
   const port = makePort();
   const transport = new Transport(port);
