@@ -8312,8 +8312,11 @@ function $216eff205ef04904$export$e772c8ff12451969(ms) {
      * serial-port implementation provides one.
      * @param {number} baud New baud rate.
      * @param {SerialOptions} serialOptions Options to preserve when a reopen is required.
+     * @param {boolean} restoreSignals When false, leave RTS and DTR alone after a reopen.
+     * Native USB-OTG uses those lines as CDC control signals, and forcing DTR false drops the device.
+     * UART adapters pass true so the auto-reset circuit is restored RTS, then DTR.
      * @returns {boolean} True when the port had to be closed and reopened.
-     */ async changeBaudrate(baud, serialOptions = {}) {
+     */ async changeBaudrate(baud, serialOptions = {}, restoreSignals = true) {
         const configurableDevice = this.device;
         if (typeof configurableDevice.setBaudRate === "function") {
             if (this.tracing) this.trace(`Changing host baud rate to ${baud} in place`);
@@ -8326,7 +8329,7 @@ function $216eff205ef04904$export$e772c8ff12451969(ms) {
         const dtr = this._DTR_state;
         await this.disconnect();
         await this.connect(baud, serialOptions);
-        if (rts !== undefined && serialOptions.flowControl !== "hardware") {
+        if (restoreSignals && rts !== undefined && serialOptions.flowControl !== "hardware") {
             // Restore RTS before DTR. Releasing DTR first can assert reset on auto-reset circuits.
             await this.device.setSignals({
                 requestToSend: rts
@@ -11513,12 +11516,15 @@ class $b9be20b2c9078c9b$export$b0f7a6c745790308 {
      * Used after a baud-rate port reopen; sync() is unsuitable because the stub
      * answers SYNC once, not eight times like the ROM.
      * The chip-detect address can fall inside the flash map (ESP32-P4, ESP32-S31),
-     * so prefer the UART date register when the chip defines one.
+     * so a UART session prefers the UART date register when the chip defines one.
+     * USB-OTG keeps the chip-detect address: master reads it successfully, and the
+     * UART date register is the read that preceded the device drop on this link.
      * @param {number} attempts How many register reads to try.
+     * @param {boolean} usbOtg True when the port is native USB-OTG.
      * @returns {Promise<boolean>} True when a read succeeds.
-     */ async isResponsive(attempts = 2) {
+     */ async isResponsive(attempts = 2, usbOtg = false) {
         var _a;
-        const probeAddr = ((_a = this.chip) === null || _a === void 0 ? void 0 : _a.UART_DATE_REG_ADDR) || this.CHIP_DETECT_MAGIC_REG_ADDR;
+        const probeAddr = usbOtg || !((_a = this.chip) === null || _a === void 0 ? void 0 : _a.UART_DATE_REG_ADDR) ? this.CHIP_DETECT_MAGIC_REG_ADDR : this.chip.UART_DATE_REG_ADDR;
         for(let i = 0; i < attempts; i++)try {
             await this.readReg(probeAddr, 500);
             return true;
@@ -11535,6 +11541,9 @@ class $b9be20b2c9078c9b$export$b0f7a6c745790308 {
             this.info("Baud rate change is not supported in secure download mode. Keeping 115200 baud.");
             return;
         }
+        // Detect while the link is still at the current baud. A custom USB PID falls
+        // through to a register read, which must happen before the chip is told to switch.
+        const usbOtg = await this.usesUsbOtg();
         this.info("Changing baudrate to " + this.baudrate);
         const secondArg = this.IS_STUB ? this.romBaudrate : 0;
         const pkt = this._appendArray(this._intToByteArray(this.baudrate), this._intToByteArray(secondArg));
@@ -11545,14 +11554,15 @@ class $b9be20b2c9078c9b$export$b0f7a6c745790308 {
         let portReopened = false;
         let baudChangeError;
         try {
-            portReopened = await this.transport.changeBaudrate(this.baudrate, this.serialOptions);
+            // USB-OTG: leave RTS/DTR alone. Forcing DTR false after the reopen drops the CDC device.
+            portReopened = await this.transport.changeBaudrate(this.baudrate, this.serialOptions, !usbOtg);
         } catch (error) {
             baudChangeError = error;
             this.debug(`Host baud-rate change failed: ${error}`);
         }
         if (!baudChangeError) {
             await this.transport.drainInput();
-            if (await this.isResponsive()) {
+            if (await this.isResponsive(2, usbOtg)) {
                 this.info("Register read confirmed at " + this.baudrate + " baud.");
                 return;
             }
@@ -13420,4 +13430,4 @@ $382e02c9bbd5d50b$var$programButton.onclick = async ()=>{
 $382e02c9bbd5d50b$var$addFileButton.onclick(undefined);
 
 
-//# sourceMappingURL=typescript.bc265ad6.js.map
+//# sourceMappingURL=typescript.782a1d35.js.map
