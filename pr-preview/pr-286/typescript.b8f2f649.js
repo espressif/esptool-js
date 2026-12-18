@@ -11517,14 +11517,11 @@ class $b9be20b2c9078c9b$export$b0f7a6c745790308 {
      * answers SYNC once, not eight times like the ROM.
      * The chip-detect address can fall inside the flash map (ESP32-P4, ESP32-S31),
      * so a UART session prefers the UART date register when the chip defines one.
-     * USB-OTG keeps the chip-detect address: master reads it successfully, and the
-     * UART date register is the read that preceded the device drop on this link.
      * @param {number} attempts How many register reads to try.
-     * @param {boolean} usbOtg True when the port is native USB-OTG.
      * @returns {Promise<boolean>} True when a read succeeds.
-     */ async isResponsive(attempts = 2, usbOtg = false) {
+     */ async isResponsive(attempts = 2) {
         var _a;
-        const probeAddr = usbOtg || !((_a = this.chip) === null || _a === void 0 ? void 0 : _a.UART_DATE_REG_ADDR) ? this.CHIP_DETECT_MAGIC_REG_ADDR : this.chip.UART_DATE_REG_ADDR;
+        const probeAddr = !((_a = this.chip) === null || _a === void 0 ? void 0 : _a.UART_DATE_REG_ADDR) ? this.CHIP_DETECT_MAGIC_REG_ADDR : this.chip.UART_DATE_REG_ADDR;
         for(let i = 0; i < attempts; i++)try {
             await this.readReg(probeAddr, 500);
             return true;
@@ -11541,9 +11538,13 @@ class $b9be20b2c9078c9b$export$b0f7a6c745790308 {
             this.info("Baud rate change is not supported in secure download mode. Keeping 115200 baud.");
             return;
         }
-        // Detect while the link is still at the current baud. A custom USB PID falls
-        // through to a register read, which must happen before the chip is told to switch.
-        const usbOtg = await this.usesUsbOtg();
+        // A custom USB PID falls through to a register read. That read must happen
+        // before the chip is told to switch, so detect USB-OTG first and keep 115200.
+        if (await this.usesUsbOtg()) {
+            this.info("USB-OTG does not support changing the baud rate. Forcing 115200 baud.");
+            this.baudrate = this.romBaudrate;
+            return;
+        }
         this.info("Changing baudrate to " + this.baudrate);
         const secondArg = this.IS_STUB ? this.romBaudrate : 0;
         const pkt = this._appendArray(this._intToByteArray(this.baudrate), this._intToByteArray(secondArg));
@@ -11554,15 +11555,14 @@ class $b9be20b2c9078c9b$export$b0f7a6c745790308 {
         let portReopened = false;
         let baudChangeError;
         try {
-            // USB-OTG: leave RTS/DTR alone. Forcing DTR false after the reopen drops the CDC device.
-            portReopened = await this.transport.changeBaudrate(this.baudrate, this.serialOptions, !usbOtg);
+            portReopened = await this.transport.changeBaudrate(this.baudrate, this.serialOptions);
         } catch (error) {
             baudChangeError = error;
             this.debug(`Host baud-rate change failed: ${error}`);
         }
         if (!baudChangeError) {
             await this.transport.drainInput();
-            if (await this.isResponsive(2, usbOtg)) {
+            if (await this.isResponsive(2)) {
                 this.info("Register read confirmed at " + this.baudrate + " baud.");
                 return;
             }
@@ -12813,6 +12813,7 @@ const $382e02c9bbd5d50b$var$terminal = document.getElementById("terminal");
 const $382e02c9bbd5d50b$var$programDiv = document.getElementById("program");
 const $382e02c9bbd5d50b$var$consoleDiv = document.getElementById("console");
 const $382e02c9bbd5d50b$var$lblBaudrate = document.getElementById("lblBaudrate");
+const $382e02c9bbd5d50b$var$BAUDRATE_LABEL = "Baudrate:";
 const $382e02c9bbd5d50b$var$lblConsoleBaudrate = document.getElementById("lblConsoleBaudrate");
 const $382e02c9bbd5d50b$var$lblConsoleFor = document.getElementById("lblConsoleFor");
 const $382e02c9bbd5d50b$var$lblConnTo = document.getElementById("lblConnTo");
@@ -12838,6 +12839,7 @@ let $382e02c9bbd5d50b$var$usingWebUsb = false;
 let $382e02c9bbd5d50b$var$transport;
 let $382e02c9bbd5d50b$var$chip = null;
 let $382e02c9bbd5d50b$var$esploader;
+/** Baud selected before a USB-OTG connect overwrote the control with 115200. */ let $382e02c9bbd5d50b$var$baudrateBeforeConnect = null;
 $382e02c9bbd5d50b$var$disconnectButton.style.display = "none";
 $382e02c9bbd5d50b$var$traceButton.style.display = "none";
 $382e02c9bbd5d50b$var$eraseButton.style.display = "none";
@@ -13037,10 +13039,19 @@ $382e02c9bbd5d50b$var$connectButton.onclick = async ()=>{
         // await esploader.flashId();
         // eslint-disable-next-line no-console
         console.log("Settings done for :" + $382e02c9bbd5d50b$var$chip);
-        $382e02c9bbd5d50b$var$lblBaudrate.style.display = "none";
         $382e02c9bbd5d50b$var$lblConnTo.innerHTML = "Connected to device: " + $382e02c9bbd5d50b$var$chip;
         $382e02c9bbd5d50b$var$lblConnTo.style.display = "block";
-        $382e02c9bbd5d50b$var$baudrates.style.display = "none";
+        if (await $382e02c9bbd5d50b$var$esploader.usesUsbOtg()) {
+            $382e02c9bbd5d50b$var$baudrateBeforeConnect = $382e02c9bbd5d50b$var$baudrates.value;
+            $382e02c9bbd5d50b$var$baudrates.value = "115200";
+            $382e02c9bbd5d50b$var$baudrates.disabled = true;
+            $382e02c9bbd5d50b$var$lblBaudrate.textContent = "Baudrate: 115200 (forced for USB-OTG)";
+            $382e02c9bbd5d50b$var$lblBaudrate.style.display = "initial";
+            $382e02c9bbd5d50b$var$baudrates.style.display = "initial";
+        } else {
+            $382e02c9bbd5d50b$var$lblBaudrate.style.display = "none";
+            $382e02c9bbd5d50b$var$baudrates.style.display = "none";
+        }
         $382e02c9bbd5d50b$var$connectButton.style.display = "none";
         $382e02c9bbd5d50b$var$disconnectButton.style.display = "initial";
         $382e02c9bbd5d50b$var$eraseButton.style.display = "initial";
@@ -13207,7 +13218,13 @@ $382e02c9bbd5d50b$var$hexFileInput.addEventListener("change", (evt)=>{
 $382e02c9bbd5d50b$var$disconnectButton.onclick = async ()=>{
     if ($382e02c9bbd5d50b$var$transport) await $382e02c9bbd5d50b$var$transport.disconnect();
     $382e02c9bbd5d50b$var$term.reset();
+    $382e02c9bbd5d50b$var$lblBaudrate.textContent = $382e02c9bbd5d50b$var$BAUDRATE_LABEL;
     $382e02c9bbd5d50b$var$lblBaudrate.style.display = "initial";
+    $382e02c9bbd5d50b$var$baudrates.disabled = false;
+    if ($382e02c9bbd5d50b$var$baudrateBeforeConnect !== null) {
+        $382e02c9bbd5d50b$var$baudrates.value = $382e02c9bbd5d50b$var$baudrateBeforeConnect;
+        $382e02c9bbd5d50b$var$baudrateBeforeConnect = null;
+    }
     $382e02c9bbd5d50b$var$baudrates.style.display = "initial";
     $382e02c9bbd5d50b$var$consoleBaudrates.style.display = "initial";
     $382e02c9bbd5d50b$var$connectButton.style.display = "initial";
@@ -13430,4 +13447,4 @@ $382e02c9bbd5d50b$var$programButton.onclick = async ()=>{
 $382e02c9bbd5d50b$var$addFileButton.onclick(undefined);
 
 
-//# sourceMappingURL=typescript.782a1d35.js.map
+//# sourceMappingURL=typescript.b8f2f649.js.map
