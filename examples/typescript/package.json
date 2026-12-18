@@ -33,6 +33,9 @@
     "esp-flasher-stub/esp32s31.json": "../../node_modules/esp-flasher-stub/stubs/esp32s31.json",
     "esp-flasher-stub/esp8266.json": "../../node_modules/esp-flasher-stub/stubs/esp8266.json"
   },
+  "overrides": {
+    "@lezer/lr": "1.4.13"
+  },
   "author": "",
   "license": "ISC",
   "devDependencies": {
