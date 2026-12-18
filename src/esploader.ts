@@ -1618,15 +1618,11 @@ export class ESPLoader {
    * answers SYNC once, not eight times like the ROM.
    * The chip-detect address can fall inside the flash map (ESP32-P4, ESP32-S31),
    * so a UART session prefers the UART date register when the chip defines one.
-   * USB-OTG keeps the chip-detect address: master reads it successfully, and the
-   * UART date register is the read that preceded the device drop on this link.
    * @param {number} attempts How many register reads to try.
-   * @param {boolean} usbOtg True when the port is native USB-OTG.
    * @returns {Promise<boolean>} True when a read succeeds.
    */
-  private async isResponsive(attempts = 2, usbOtg = false): Promise<boolean> {
-    const probeAddr =
-      usbOtg || !this.chip?.UART_DATE_REG_ADDR ? this.CHIP_DETECT_MAGIC_REG_ADDR : this.chip.UART_DATE_REG_ADDR;
+  private async isResponsive(attempts = 2): Promise<boolean> {
+    const probeAddr = !this.chip?.UART_DATE_REG_ADDR ? this.CHIP_DETECT_MAGIC_REG_ADDR : this.chip.UART_DATE_REG_ADDR;
     for (let i = 0; i < attempts; i++) {
       try {
         await this.readReg(probeAddr, 500);
@@ -1647,9 +1643,13 @@ export class ESPLoader {
       this.info("Baud rate change is not supported in secure download mode. Keeping 115200 baud.");
       return;
     }
-    // Detect while the link is still at the current baud. A custom USB PID falls
-    // through to a register read, which must happen before the chip is told to switch.
-    const usbOtg = await this.usesUsbOtg();
+    // A custom USB PID falls through to a register read. That read must happen
+    // before the chip is told to switch, so detect USB-OTG first and keep 115200.
+    if (await this.usesUsbOtg()) {
+      this.info("USB-OTG does not support changing the baud rate. Forcing 115200 baud.");
+      this.baudrate = this.romBaudrate;
+      return;
+    }
     this.info("Changing baudrate to " + this.baudrate);
     const secondArg = this.IS_STUB ? this.romBaudrate : 0;
     const pkt = this._appendArray(this._intToByteArray(this.baudrate), this._intToByteArray(secondArg));
@@ -1661,15 +1661,14 @@ export class ESPLoader {
     let portReopened = false;
     let baudChangeError: unknown;
     try {
-      // USB-OTG: leave RTS/DTR alone. Forcing DTR false after the reopen drops the CDC device.
-      portReopened = await this.transport.changeBaudrate(this.baudrate, this.serialOptions, !usbOtg);
+      portReopened = await this.transport.changeBaudrate(this.baudrate, this.serialOptions);
     } catch (error) {
       baudChangeError = error;
       this.debug(`Host baud-rate change failed: ${error}`);
     }
     if (!baudChangeError) {
       await this.transport.drainInput();
-      if (await this.isResponsive(2, usbOtg)) {
+      if (await this.isResponsive(2)) {
         this.info("Register read confirmed at " + this.baudrate + " baud.");
         return;
       }

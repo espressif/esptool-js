@@ -93,17 +93,24 @@ test("changeBaud probes the UART date register", async () => {
   assert.deepEqual(calls, ["drainInput"]);
 });
 
-test("changeBaud on USB-OTG leaves control lines alone and probes the magic register", async () => {
-  const { loader, addrs, restoreFlags } = makeLoaderThatProbes(
+test("changeBaud on USB-OTG keeps 115200 and does not reopen the port", async () => {
+  const { loader, calls, addrs, restoreFlags } = makeLoaderThatProbes(
     { UART_DATE_REG_ADDR: 0x500ca08c, IMAGE_CHIP_ID: 18 },
     { vid: 0x303a, pid: 0x0012 },
   );
+  let commandCalls = 0;
+  loader.command = async () => {
+    commandCalls += 1;
+    return [0, new Uint8Array(0)];
+  };
 
   await loader.changeBaud();
 
-  assert.deepEqual(addrs, [loader.CHIP_DETECT_MAGIC_REG_ADDR]);
-  assert.deepEqual(restoreFlags, [false]);
-  assert.equal(loader.baudrate, 460800);
+  assert.equal(commandCalls, 0);
+  assert.deepEqual(restoreFlags, []);
+  assert.deepEqual(addrs, []);
+  assert.deepEqual(calls, []);
+  assert.equal(loader.baudrate, 115200);
 });
 
 test("changeBaud probes the magic register when the UART date address is 0", async () => {
