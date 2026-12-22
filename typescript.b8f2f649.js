@@ -7916,6 +7916,7 @@ function $216eff205ef04904$export$e772c8ff12451969(ms) {
         this.SLIP_ESC_END = 0xdc;
         this.SLIP_ESC_ESC = 0xdd;
         this._DTR_state = false;
+        /** Undefined until setRTS() or setSignals() has set RTS. A reopen then leaves the line alone. */ this._RTS_state = undefined;
         this.slipReaderEnabled = enableSlipReader;
     }
     /**
@@ -8006,9 +8007,12 @@ function $216eff205ef04904$export$e772c8ff12451969(ms) {
         const outData = this.slipWriter(data);
         if (this.device.writable) {
             const writer = this.device.writable.getWriter();
-            if (this.tracing) this.trace(`Write ${outData.length} bytes: ${this.hexConvert(outData)}`);
-            await writer.write(outData);
-            writer.releaseLock();
+            try {
+                if (this.tracing) this.trace(`Write ${outData.length} bytes: ${this.hexConvert(outData)}`);
+                await writer.write(outData);
+            } finally{
+                writer.releaseLock();
+            }
         }
     }
     /**
@@ -8026,7 +8030,17 @@ function $216eff205ef04904$export$e772c8ff12451969(ms) {
      * Read from serial device and append to buffer.
      * One reader is held across chunks. After a non-fatal stream close, the loop
      * opens the replacement stream while `reading` is set. disconnect() clears it.
-     */ async readLoop() {
+     * @returns {Promise<void>} Resolves when the loop stops.
+     */ readLoop() {
+        const run = this.runReadLoop().finally(()=>{
+            if (this.readLoopPromise === run) this.readLoopPromise = undefined;
+        });
+        this.readLoopPromise = run;
+        return run;
+    }
+    /**
+     * Body of readLoop(). Kept separate so disconnect() can await the in-flight call.
+     */ async runReadLoop() {
         this.reading = true;
         let consecutiveEmptyStreams = 0;
         while(this.reading && this.device.readable){
@@ -8102,8 +8116,11 @@ function $216eff205ef04904$export$e772c8ff12451969(ms) {
         try {
             if (this.device.writable) {
                 const writer = this.device.writable.getWriter();
-                await writer.close();
-                writer.releaseLock();
+                try {
+                    await writer.close();
+                } finally{
+                    writer.releaseLock();
+                }
             }
         } catch (error) {
             this.trace(`Error while flushing output: ${error}`);
@@ -8240,6 +8257,7 @@ function $216eff205ef04904$export$e772c8ff12451969(ms) {
         await this.device.setSignals({
             requestToSend: state
         });
+        this._RTS_state = state;
         // # Work-around for adapters on Windows using the usbser.sys driver:
         // # generate a dummy change to DTR so that the set-control-line-state
         // # request is sent with the updated RTS state and the same DTR state
@@ -8251,10 +8269,10 @@ function $216eff205ef04904$export$e772c8ff12451969(ms) {
      * # True for IO0=LOW, chip in reset and False IO0=HIGH
      * @param {boolean} state Boolean state to set the signal
      */ async setDTR(state) {
-        this._DTR_state = state;
         await this.device.setSignals({
             dataTerminalReady: state
         });
+        this._DTR_state = state;
     }
     /**
      * Set the device signals to given states
@@ -8263,12 +8281,13 @@ function $216eff205ef04904$export$e772c8ff12451969(ms) {
      * @param {boolean} rts requestToSend (RTS) signal boolean state
      * @param {boolean} breakSignal break signal boolean state
      */ async setSignals(dtr, rts, breakSignal) {
-        if (dtr !== undefined) this._DTR_state = dtr;
         await this.device.setSignals({
             dataTerminalReady: dtr,
             requestToSend: rts,
             break: breakSignal
         });
+        if (dtr !== undefined) this._DTR_state = dtr;
+        if (rts !== undefined) this._RTS_state = rts;
     }
     /**
      * Connect to serial device using the Webserial open method.
@@ -8293,8 +8312,11 @@ function $216eff205ef04904$export$e772c8ff12451969(ms) {
      * serial-port implementation provides one.
      * @param {number} baud New baud rate.
      * @param {SerialOptions} serialOptions Options to preserve when a reopen is required.
+     * @param {boolean} restoreSignals When false, leave RTS and DTR alone after a reopen.
+     * Native USB-OTG uses those lines as CDC control signals, and forcing DTR false drops the device.
+     * UART adapters pass true so the auto-reset circuit is restored RTS, then DTR.
      * @returns {boolean} True when the port had to be closed and reopened.
-     */ async changeBaudrate(baud, serialOptions = {}) {
+     */ async changeBaudrate(baud, serialOptions = {}, restoreSignals = true) {
         const configurableDevice = this.device;
         if (typeof configurableDevice.setBaudRate === "function") {
             if (this.tracing) this.trace(`Changing host baud rate to ${baud} in place`);
@@ -8303,28 +8325,47 @@ function $216eff205ef04904$export$e772c8ff12451969(ms) {
             return false;
         }
         if (this.tracing) this.trace(`Reopening serial port at ${baud} baud`);
+        const rts = this._RTS_state;
+        const dtr = this._DTR_state;
         await this.disconnect();
-        await (0, $216eff205ef04904$export$e772c8ff12451969)(50);
         await this.connect(baud, serialOptions);
-        await (0, $216eff205ef04904$export$e772c8ff12451969)(50);
+        if (restoreSignals && rts !== undefined && serialOptions.flowControl !== "hardware") {
+            // Restore RTS before DTR. Releasing DTR first can assert reset on auto-reset circuits.
+            await this.device.setSignals({
+                requestToSend: rts
+            });
+            await this.setDTR(dtr);
+        }
         this.readLoop();
         return true;
     }
     /**
-     * Wait for a given timeout ms for serial device unlock.
-     * @param {number} timeout Timeout time in milliseconds (ms) to sleep
+     * Wait until the readable and writable streams are unlocked.
+     * Gives up after 2 seconds so a stuck reader cannot block close() forever.
+     * @param {number} timeout Milliseconds to sleep between checks.
      */ async waitForUnlock(timeout) {
-        while(this.device.readable && this.device.readable.locked || this.device.writable && this.device.writable.locked)await (0, $216eff205ef04904$export$e772c8ff12451969)(timeout);
+        var _a, _b;
+        const deadline = Date.now() + 2000;
+        while(((_a = this.device.readable) === null || _a === void 0 ? void 0 : _a.locked) || ((_b = this.device.writable) === null || _b === void 0 ? void 0 : _b.locked)){
+            if (Date.now() >= deadline) throw new (0, $f1887d9f177795ef$export$5b519f82636185ec)("Serial streams did not unlock before closing the port");
+            await (0, $216eff205ef04904$export$e772c8ff12451969)(timeout);
+        }
     }
     /**
      * Disconnect from serial device by running SerialPort.close() after streams unlock.
+     * A second call is a no-op once the port is closed, so a failed baud reopen can disconnect again.
      */ async disconnect() {
-        var _a, _b;
+        var _a;
+        if (!this.baudrate) return;
         this.reading = false;
-        if ((_a = this.device.readable) === null || _a === void 0 ? void 0 : _a.locked) await ((_b = this.reader) === null || _b === void 0 ? void 0 : _b.cancel());
-        await this.waitForUnlock(400);
+        if (((_a = this.device.readable) === null || _a === void 0 ? void 0 : _a.locked) && this.reader) // The read loop can release its lock before the driver's cancel promise settles.
+        this.reader.cancel().catch((error)=>this.trace("Serial reader cancellation failed: " + error));
+        await this.waitForUnlock(10);
+        await this.readLoopPromise;
         await this.device.close();
         this.reader = undefined;
+        this.baudrate = 0;
+        this.flushInput();
     }
 }
 
@@ -11474,9 +11515,15 @@ class $b9be20b2c9078c9b$export$b0f7a6c745790308 {
      * Probe whether the chip still answers a register read.
      * Used after a baud-rate port reopen; sync() is unsuitable because the stub
      * answers SYNC once, not eight times like the ROM.
+     * The chip-detect address can fall inside the flash map (ESP32-P4, ESP32-S31),
+     * so a UART session prefers the UART date register when the chip defines one.
+     * @param {number} attempts How many register reads to try.
+     * @returns {Promise<boolean>} True when a read succeeds.
      */ async isResponsive(attempts = 2) {
+        var _a;
+        const probeAddr = !((_a = this.chip) === null || _a === void 0 ? void 0 : _a.UART_DATE_REG_ADDR) ? this.CHIP_DETECT_MAGIC_REG_ADDR : this.chip.UART_DATE_REG_ADDR;
         for(let i = 0; i < attempts; i++)try {
-            await this.readReg(this.CHIP_DETECT_MAGIC_REG_ADDR, 500);
+            await this.readReg(probeAddr, 500);
             return true;
         } catch (error) {
             this.debug(`Responsiveness probe failed: ${error}`);
@@ -11491,12 +11538,18 @@ class $b9be20b2c9078c9b$export$b0f7a6c745790308 {
             this.info("Baud rate change is not supported in secure download mode. Keeping 115200 baud.");
             return;
         }
+        // A custom USB PID falls through to a register read. That read must happen
+        // before the chip is told to switch, so detect USB-OTG first and keep 115200.
+        if (await this.usesUsbOtg()) {
+            this.info("USB-OTG does not support changing the baud rate. Forcing 115200 baud.");
+            this.baudrate = this.romBaudrate;
+            return;
+        }
         this.info("Changing baudrate to " + this.baudrate);
         const secondArg = this.IS_STUB ? this.romBaudrate : 0;
         const pkt = this._appendArray(this._intToByteArray(this.baudrate), this._intToByteArray(secondArg));
         await this.command(this.ESP_CHANGE_BAUDRATE, pkt);
-        this.info("Changed");
-        this.info("If the chip does not respond to any further commands, consider using a lower baud rate.");
+        this.info("Chip acknowledged the baud-rate change.");
         await (0, $216eff205ef04904$export$e772c8ff12451969)(50);
         this.securityInfoCache = null;
         let portReopened = false;
@@ -11507,10 +11560,15 @@ class $b9be20b2c9078c9b$export$b0f7a6c745790308 {
             baudChangeError = error;
             this.debug(`Host baud-rate change failed: ${error}`);
         }
-        await this.transport.drainInput();
-        if (!baudChangeError && await this.isResponsive()) return;
+        if (!baudChangeError) {
+            await this.transport.drainInput();
+            if (await this.isResponsive(2)) {
+                this.info("Register read confirmed at " + this.baudrate + " baud.");
+                return;
+            }
+        }
         if (baudChangeError) this.info(`Unable to use ${this.baudrate} baud. Continuing at ${this.romBaudrate} baud.`);
-        else if (portReopened) this.info(`The board reset while the serial port was reopened. Continuing at ${this.romBaudrate} baud.`);
+        else if (portReopened) this.info(`No response at ${this.baudrate} baud after reopening the serial port. Reconnecting at ${this.romBaudrate} baud.`);
         else this.info(`The board stopped responding after changing baud rate. Continuing at ${this.romBaudrate} baud.`);
         await this.transport.disconnect();
         await (0, $216eff205ef04904$export$e772c8ff12451969)(50);
@@ -12755,6 +12813,7 @@ const $382e02c9bbd5d50b$var$terminal = document.getElementById("terminal");
 const $382e02c9bbd5d50b$var$programDiv = document.getElementById("program");
 const $382e02c9bbd5d50b$var$consoleDiv = document.getElementById("console");
 const $382e02c9bbd5d50b$var$lblBaudrate = document.getElementById("lblBaudrate");
+const $382e02c9bbd5d50b$var$BAUDRATE_LABEL = "Baudrate:";
 const $382e02c9bbd5d50b$var$lblConsoleBaudrate = document.getElementById("lblConsoleBaudrate");
 const $382e02c9bbd5d50b$var$lblConsoleFor = document.getElementById("lblConsoleFor");
 const $382e02c9bbd5d50b$var$lblConnTo = document.getElementById("lblConnTo");
@@ -12780,6 +12839,7 @@ let $382e02c9bbd5d50b$var$usingWebUsb = false;
 let $382e02c9bbd5d50b$var$transport;
 let $382e02c9bbd5d50b$var$chip = null;
 let $382e02c9bbd5d50b$var$esploader;
+/** Baud selected before a USB-OTG connect overwrote the control with 115200. */ let $382e02c9bbd5d50b$var$baudrateBeforeConnect = null;
 $382e02c9bbd5d50b$var$disconnectButton.style.display = "none";
 $382e02c9bbd5d50b$var$traceButton.style.display = "none";
 $382e02c9bbd5d50b$var$eraseButton.style.display = "none";
@@ -12979,10 +13039,19 @@ $382e02c9bbd5d50b$var$connectButton.onclick = async ()=>{
         // await esploader.flashId();
         // eslint-disable-next-line no-console
         console.log("Settings done for :" + $382e02c9bbd5d50b$var$chip);
-        $382e02c9bbd5d50b$var$lblBaudrate.style.display = "none";
         $382e02c9bbd5d50b$var$lblConnTo.innerHTML = "Connected to device: " + $382e02c9bbd5d50b$var$chip;
         $382e02c9bbd5d50b$var$lblConnTo.style.display = "block";
-        $382e02c9bbd5d50b$var$baudrates.style.display = "none";
+        if (await $382e02c9bbd5d50b$var$esploader.usesUsbOtg()) {
+            $382e02c9bbd5d50b$var$baudrateBeforeConnect = $382e02c9bbd5d50b$var$baudrates.value;
+            $382e02c9bbd5d50b$var$baudrates.value = "115200";
+            $382e02c9bbd5d50b$var$baudrates.disabled = true;
+            $382e02c9bbd5d50b$var$lblBaudrate.textContent = "Baudrate: 115200 (forced for USB-OTG)";
+            $382e02c9bbd5d50b$var$lblBaudrate.style.display = "initial";
+            $382e02c9bbd5d50b$var$baudrates.style.display = "initial";
+        } else {
+            $382e02c9bbd5d50b$var$lblBaudrate.style.display = "none";
+            $382e02c9bbd5d50b$var$baudrates.style.display = "none";
+        }
         $382e02c9bbd5d50b$var$connectButton.style.display = "none";
         $382e02c9bbd5d50b$var$disconnectButton.style.display = "initial";
         $382e02c9bbd5d50b$var$eraseButton.style.display = "initial";
@@ -13149,7 +13218,13 @@ $382e02c9bbd5d50b$var$hexFileInput.addEventListener("change", (evt)=>{
 $382e02c9bbd5d50b$var$disconnectButton.onclick = async ()=>{
     if ($382e02c9bbd5d50b$var$transport) await $382e02c9bbd5d50b$var$transport.disconnect();
     $382e02c9bbd5d50b$var$term.reset();
+    $382e02c9bbd5d50b$var$lblBaudrate.textContent = $382e02c9bbd5d50b$var$BAUDRATE_LABEL;
     $382e02c9bbd5d50b$var$lblBaudrate.style.display = "initial";
+    $382e02c9bbd5d50b$var$baudrates.disabled = false;
+    if ($382e02c9bbd5d50b$var$baudrateBeforeConnect !== null) {
+        $382e02c9bbd5d50b$var$baudrates.value = $382e02c9bbd5d50b$var$baudrateBeforeConnect;
+        $382e02c9bbd5d50b$var$baudrateBeforeConnect = null;
+    }
     $382e02c9bbd5d50b$var$baudrates.style.display = "initial";
     $382e02c9bbd5d50b$var$consoleBaudrates.style.display = "initial";
     $382e02c9bbd5d50b$var$connectButton.style.display = "initial";
@@ -13372,4 +13447,4 @@ $382e02c9bbd5d50b$var$programButton.onclick = async ()=>{
 $382e02c9bbd5d50b$var$addFileButton.onclick(undefined);
 
 
-//# sourceMappingURL=typescript.a74a9027.js.map
+//# sourceMappingURL=typescript.b8f2f649.js.map
