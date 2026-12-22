@@ -19,6 +19,7 @@ const terminal = document.getElementById("terminal");
 const programDiv = document.getElementById("program");
 const consoleDiv = document.getElementById("console");
 const lblBaudrate = document.getElementById("lblBaudrate");
+const BAUDRATE_LABEL = "Baudrate:";
 const lblConsoleBaudrate = document.getElementById("lblConsoleBaudrate");
 const lblConsoleFor = document.getElementById("lblConsoleFor");
 const lblConnTo = document.getElementById("lblConnTo");
@@ -63,6 +64,8 @@ let usingWebUsb = false;
 let transport: Transport;
 let chip: string = null;
 let esploader: ESPLoader;
+/** Baud selected before a USB-OTG connect overwrote the control with 115200. */
+let baudrateBeforeConnect: string | null = null;
 
 disconnectButton.style.display = "none";
 traceButton.style.display = "none";
@@ -289,10 +292,19 @@ connectButton.onclick = async () => {
     // await esploader.flashId();
     // eslint-disable-next-line no-console
     console.log("Settings done for :" + chip);
-    lblBaudrate.style.display = "none";
     lblConnTo.innerHTML = "Connected to device: " + chip;
     lblConnTo.style.display = "block";
-    baudrates.style.display = "none";
+    if (await esploader.usesUsbOtg()) {
+      baudrateBeforeConnect = baudrates.value;
+      baudrates.value = "115200";
+      baudrates.disabled = true;
+      lblBaudrate.textContent = "Baudrate: 115200 (forced for USB-OTG)";
+      lblBaudrate.style.display = "initial";
+      baudrates.style.display = "initial";
+    } else {
+      lblBaudrate.style.display = "none";
+      baudrates.style.display = "none";
+    }
     connectButton.style.display = "none";
     disconnectButton.style.display = "initial";
     eraseButton.style.display = "initial";
@@ -491,7 +503,13 @@ disconnectButton.onclick = async () => {
   if (transport) await transport.disconnect();
 
   term.reset();
+  lblBaudrate.textContent = BAUDRATE_LABEL;
   lblBaudrate.style.display = "initial";
+  baudrates.disabled = false;
+  if (baudrateBeforeConnect !== null) {
+    baudrates.value = baudrateBeforeConnect;
+    baudrateBeforeConnect = null;
+  }
   baudrates.style.display = "initial";
   consoleBaudrates.style.display = "initial";
   connectButton.style.display = "initial";
