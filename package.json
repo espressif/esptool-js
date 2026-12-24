@@ -1,6 +1,6 @@
 {
   "name": "esptool-js",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "type": "module",
   "module": "lib/index.js",
   "main": "lib/index.js",
