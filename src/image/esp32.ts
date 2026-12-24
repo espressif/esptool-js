@@ -34,7 +34,6 @@ export class ESP32FirmwareImage extends BaseFirmwareImage {
   appendDigest: boolean;
   storedDigest: Uint8Array | null = null;
   calcDigest: Uint8Array | null = null;
-  dataLength = 0;
 
   IROM_ALIGN = 65536;
 
@@ -70,9 +69,12 @@ export class ESP32FirmwareImage extends BaseFirmwareImage {
 
     // Read checksum
     this.checksum = this.readChecksum(binaryData, offset);
-    offset = alignFilePosition(offset, 16);
+    offset = alignFilePosition(offset, 16) + 1;
 
     if (this.appendDigest) {
+      if (offset + this.SHA256_DIGEST_LEN > binaryData.length) {
+        throw new ESPError("Truncated firmware image before SHA-256 digest");
+      }
       const end = offset;
       this.storedDigest = binaryData.slice(offset, offset + this.SHA256_DIGEST_LEN);
 
@@ -82,6 +84,30 @@ export class ESP32FirmwareImage extends BaseFirmwareImage {
     }
 
     this.verify();
+  }
+
+  /**
+   * Check whether the loaded image has a valid SHA-256 digest when `appendDigest` is enabled.
+   * @returns {boolean} True when digest is not appended or calculated digest matches stored digest.
+   */
+  hasValidDigest(): boolean {
+    if (!this.appendDigest) {
+      return true;
+    }
+    if (
+      this.calcDigest === null ||
+      this.storedDigest === null ||
+      this.storedDigest.length !== this.SHA256_DIGEST_LEN ||
+      this.calcDigest.length !== this.SHA256_DIGEST_LEN
+    ) {
+      return false;
+    }
+    for (let i = 0; i < this.SHA256_DIGEST_LEN; i++) {
+      if (this.calcDigest[i] !== this.storedDigest[i]) {
+        return false;
+      }
+    }
+    return true;
   }
 
   isFlashAddr(addr: number): boolean {
@@ -158,7 +184,7 @@ export class ESP32FirmwareImage extends BaseFirmwareImage {
         totalSegments++;
       }
       this.appendChecksum(output, offset, checksum);
-      offset = alignFilePosition(offset, 16);
+      offset = alignFilePosition(offset, 16) + 1;
 
       // Write flash segments
       for (const segment of flashSegments.reverse()) {
@@ -251,7 +277,7 @@ export class ESP32FirmwareImage extends BaseFirmwareImage {
     // Append checksum after all segments are written
     if (!this.ramOnlyHeader) {
       this.appendChecksum(output, offset, checksum);
-      offset = alignFilePosition(offset, 16);
+      offset = alignFilePosition(offset, 16) + 1;
     }
 
     const imageLength = offset;
@@ -289,7 +315,10 @@ export class ESP32FirmwareImage extends BaseFirmwareImage {
   }
 
   loadExtendedHeader(data: Uint8Array, offset: number): void {
-    const view = new DataView(data.buffer, offset);
+    if (offset + 16 > data.length) {
+      throw new ESPError("Truncated firmware image extended header");
+    }
+    const view = new DataView(data.buffer, data.byteOffset + offset, 16);
 
     this.wpPin = view.getUint8(0);
 
@@ -316,7 +345,7 @@ export class ESP32FirmwareImage extends BaseFirmwareImage {
     if (appendDigest === 0 || appendDigest === 1) {
       this.appendDigest = appendDigest === 1;
     } else {
-      throw new Error(`Invalid value for append_digest field (0x${appendDigest.toString(16)}). Should be 0 or 1.`);
+      throw new ESPError(`Invalid value for append_digest field (0x${appendDigest.toString(16)}). Should be 0 or 1.`);
     }
   }
 

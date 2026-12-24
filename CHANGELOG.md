@@ -4,6 +4,7 @@
 
 ### Bug fixes
 
+- Fix `_updateImageFlashParams()` SHA-256 recalculation for ESP32-family bootloader images: detect `append_digest` via `0x01` instead of `0x31`, hash the `[0, dataLength)` prefix instead of trailing bytes, advance past the 16-byte-aligned checksum byte (`+ 1`) in `ESP32FirmwareImage.loadFromFile()` and `save()`, fix `DataView` `byteOffset` / unsigned `readUInt32LE` / truncation checks in firmware image parsing, verify the XOR checksum and original SHA-256 before modifying flash params, and run `_updateImageFlashParams()` before 4-byte padding in `writeFlash()`.
 - After a Web Serial baud-rate reopen on a UART adapter, restore RTS and then DTR so the auto-reset circuit does not power-cycle the chip. That probe reads the UART date register instead of the chip-detect address, which is mapped to flash on ESP32-P4 and ESP32-S31 ([#277](https://github.com/espressif/esptool-js/issues/277))
 - Native USB-OTG reopens for a baud change without touching RTS or DTR, and the responsiveness probe reads the chip-detect address (`0x40001000`). Forcing DTR false after the reopen drops `303a:0012` on macOS and Windows.
 - ESP8266 `readFlashId()` and `detectFlashSize()` use the `SPI_USR1` length fields. `SPI_MOSI_DLEN_OFFS` and `SPI_MISO_DLEN_OFFS` were `0`, so `runSpiflashCommand()` took the ESP32 register path and the flash ID came back as `0`. They are now unset, matching esptool.py.
