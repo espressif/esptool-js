@@ -1,8 +1,20 @@
 # Changelog
 
-## Unreleased
+## [v0.8.0](https://github.com/espressif/esptool-js/releases/tag/v0.8.0) - 2026-12-24
 
-### Bug fixes
+### Features & Enhancements
+
+- [Pull request live previews](https://github.com/espressif/esptool-js/pull/281)
+- [Use esp-flasher-stub npm package](https://github.com/espressif/esptool-js/pull/274) instead of hardcoding stub in this repository.
+
+### Bug Fixes
+
+- [Run Chip postConnect when changeBaudReconnects](https://github.com/espressif/esptool-js/pull/276) Thanks @t3hk0d3
+- [Fix after hard_reset reset the chip](https://github.com/espressif/esptool-js/pull/285) Thanks @chatelao @keanucz
+- [Fix undefined fields for esp8266](https://github.com/espressif/esptool-js/pull/284)
+- [Fix unintended reset on change baud rate and keep initial rom baud rate for USB OTG](https://github.com/espressif/esptool-js/pull/286) Thanks @eMUQI for reviewing this !
+
+#### Details
 
 - After a Web Serial baud-rate reopen on a UART adapter, restore RTS and then DTR so the auto-reset circuit does not power-cycle the chip. That probe reads the UART date register instead of the chip-detect address, which is mapped to flash on ESP32-P4 and ESP32-S31 ([#277](https://github.com/espressif/esptool-js/issues/277))
 - Native USB-OTG reopens for a baud change without touching RTS or DTR, and the responsiveness probe reads the chip-detect address (`0x40001000`). Forcing DTR false after the reopen drops `303a:0012` on macOS and Windows.
