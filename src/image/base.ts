@@ -23,7 +23,7 @@ export function alignFilePosition(position: number, size: number): number {
  * @returns {number} The read UINT32 value
  */
 function readUInt32LE(data: Uint8Array, offset: number): number {
-  return data[offset] | (data[offset + 1] << 8) | (data[offset + 2] << 16) | (data[offset + 3] << 24);
+  return (data[offset] | (data[offset + 1] << 8) | (data[offset + 2] << 16) | (data[offset + 3] << 24)) >>> 0;
 }
 
 // ImageSegment class
@@ -104,7 +104,7 @@ export class BaseFirmwareImage {
   flashSizeFreq = 0;
   checksum = 0;
   ROM_LOADER: ROM;
-  datalength = 0;
+  dataLength = 0;
   IROM_ALIGN = 0;
   MMU_PAGE_SIZE_CONF: number[] = []; // Default is an empty array
 
@@ -113,6 +113,9 @@ export class BaseFirmwareImage {
   }
 
   loadCommonHeader(data: Uint8Array, offset: number, expectedMagic: number): number {
+    if (offset + 8 > data.length) {
+      throw new ESPError("Truncated firmware image reading common header");
+    }
     const magic = data[offset];
     const segments = data[offset + 1];
     this.flashMode = data[offset + 2];
@@ -131,23 +134,33 @@ export class BaseFirmwareImage {
         `Invalid segment count ${this.segments.length} (max 16). ` + "Usually this indicates a linker script problem.",
       );
     }
+    const calculatedChecksum = this.calculateChecksum();
+    if (this.checksum !== calculatedChecksum) {
+      throw new ESPError(
+        `Checksum failed. Calculated 0x${calculatedChecksum.toString(16)} read 0x${this.checksum.toString(16)}`,
+      );
+    }
   }
 
   loadSegment(data: Uint8Array, offset: number, isIromSegment = false): ImageSegment {
+    if (offset + 8 > data.length) {
+      throw new ESPError("Truncated firmware image reading segment header");
+    }
     const fileOffs = offset;
     const segmentAddr = readUInt32LE(data, offset);
     const segmentSize = readUInt32LE(data, offset + 4);
 
     this.warnIfUnusualSegment(segmentAddr, segmentSize, isIromSegment);
 
-    const segmentData = data.slice(offset + 8, offset + 8 + segmentSize);
-    if (segmentData.length < segmentSize) {
+    if (offset + 8 + segmentSize > data.length) {
+      const actualLength = Math.max(0, data.length - (offset + 8));
       throw new ESPError(
-        `End of file reading segment 0x${segmentAddr.toString(16)}, length ${segmentSize} (actual length ${
-          segmentData.length
-        })`,
+        `End of file reading segment 0x${segmentAddr.toString(
+          16,
+        )}, length ${segmentSize} (actual length ${actualLength})`,
       );
     }
+    const segmentData = data.slice(offset + 8, offset + 8 + segmentSize);
 
     const segment = new ImageSegment(segmentAddr, segmentData, fileOffs);
     this.segments.push(segment);
@@ -253,6 +266,9 @@ export class BaseFirmwareImage {
     // Skip the padding. The checksum is stored in the last byte so that the
     // file is a multiple of 16 bytes.
     const alignedOffset = alignFilePosition(offset, 16);
+    if (alignedOffset >= data.length) {
+      throw new ESPError("Truncated firmware image before checksum");
+    }
     return data[alignedOffset];
   }
 

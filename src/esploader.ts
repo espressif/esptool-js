@@ -18,6 +18,8 @@ import { FlashOptions } from "./types/flashOptions.js";
 import { After, Before } from "./types/resetModes.js";
 import { FlashFreqValues, FlashModeValues, FlashSizeValues } from "./types/arguments.js";
 import { loadFirmwareImage } from "./image/index.js";
+import { BaseFirmwareImage } from "./image/base.js";
+import { ESP32FirmwareImage } from "./image/esp32.js";
 import { CHIP_DEFS, ROM_LIST } from "./targets/index.js";
 import { parseSecurityFlags, SecurityInfo } from "./types/securityInfo.js";
 
@@ -1823,20 +1825,29 @@ export class ESPLoader {
       return image;
     }
 
-    // Verify this is a valid image
+    // Verify this is a valid image (structure, checksum, and original SHA-256 digest if appended)
+    let imageObject: BaseFirmwareImage;
     try {
-      const imageObject = await loadFirmwareImage(this.chip, image);
-      imageObject.verify();
+      imageObject = await loadFirmwareImage(this.chip, image);
+      if (imageObject instanceof ESP32FirmwareImage && !imageObject.hasValidDigest()) {
+        throw new ESPError(
+          "Original SHA-256 digest mismatch " +
+            `(calculated ${imageObject.calcDigest ? this.toHex(imageObject.calcDigest) : "none"}, ` +
+            `stored ${imageObject.storedDigest ? this.toHex(imageObject.storedDigest) : "none"})`,
+        );
+      }
     } catch (error) {
-      this.debug(
-        `Warning: Image file at 0x${address.toString(16)} is not a valid ${
-          this.chip.CHIP_NAME
-        } image, so not changing any flash settings.`,
+      if (!(error instanceof ESPError)) {
+        throw error;
+      }
+      this.info(
+        `Warning: Image file at 0x${address.toString(16)} is not a valid ${this.chip.CHIP_NAME} image ` +
+          `(${error.message}), so not changing any flash settings.`,
       );
       return image;
     }
 
-    const shaAppended = this.chip.CHIP_NAME !== "ESP8266" && image[8 + 15] === 0x31; // '1' character code
+    const shaAppended = imageObject instanceof ESP32FirmwareImage && imageObject.appendDigest;
 
     if (flashMode !== "keep") {
       const flashModes: { [key: string]: number } = { qio: 0, qout: 1, dio: 2, dout: 3 };
@@ -1858,7 +1869,13 @@ export class ESPLoader {
       aFlashSize = this.parseFlashSizeArg(flashSize);
     }
 
-    const flashParams = (aFlashMode << 8) | (aFlashFreq + aFlashSize);
+    const targetFlashSizeFreq = aFlashFreq + aFlashSize;
+    if (image[2] === aFlashMode && image[3] === targetFlashSizeFreq) {
+      this.info("Flash params unchanged; not modifying image");
+      return image;
+    }
+
+    const flashParams = (aFlashMode << 8) | targetFlashSizeFreq;
     this.info("Flash params set to " + flashParams.toString(16));
 
     // Create a copy of the image to modify
@@ -1869,51 +1886,23 @@ export class ESPLoader {
       updatedImage[2] = aFlashMode;
     }
     // Flash size and frequency are combined in a single byte at offset 3
-    if (image[3] !== aFlashFreq + aFlashSize) {
-      updatedImage[3] = aFlashFreq + aFlashSize;
+    if (image[3] !== targetFlashSizeFreq) {
+      updatedImage[3] = targetFlashSizeFreq;
     }
 
     // Recalculate SHA digest if needed
     if (shaAppended) {
-      // Create image object to get data length
-      const imageObject = await loadFirmwareImage(this.chip, updatedImage);
-
-      // Get the image data before SHA digest
-      const imageDataBeforeSha = updatedImage.slice(0, imageObject.datalength);
-
-      // Get the image data after SHA digest
-      const imageDataAfterSha = updatedImage.slice(imageObject.datalength + imageObject.SHA256_DIGEST_LEN);
-
-      // Calculate new SHA digest
-      const shaDigestCalculated = await crypto.subtle.digest("SHA-256", imageDataAfterSha);
-      const shaDigestCalculatedUintArray = new Uint8Array(shaDigestCalculated);
-
-      // Combine all parts
-      const finalImage = new Uint8Array(
-        imageDataBeforeSha.length + shaDigestCalculatedUintArray.length + imageDataAfterSha.length,
+      const shaDigestCalculated = new Uint8Array(
+        await crypto.subtle.digest("SHA-256", updatedImage.subarray(0, imageObject.dataLength)),
       );
-      finalImage.set(imageDataBeforeSha, 0);
-      finalImage.set(shaDigestCalculatedUintArray, imageDataBeforeSha.length);
-      finalImage.set(imageDataAfterSha, imageDataBeforeSha.length + shaDigestCalculatedUintArray.length);
-
-      // Get the SHA digest stored in the image
-      const imageStoredSha = finalImage.slice(
-        imageObject.datalength,
-        imageObject.datalength + imageObject.SHA256_DIGEST_LEN,
-      );
-
-      // Compare calculated and stored SHA digests
-      if (this.transport.hexify(shaDigestCalculatedUintArray) === this.transport.hexify(imageStoredSha)) {
-        this.info("SHA digest in image updated");
-      } else {
-        this.info(
-          "WARNING: SHA recalculation for binary failed!\n" +
-            `\tExpected calculated SHA: ${this.transport.hexify(shaDigestCalculatedUintArray)}\n` +
-            `\tSHA stored in binary:    ${this.transport.hexify(imageStoredSha)}`,
-        );
+      if (
+        shaDigestCalculated.length !== imageObject.SHA256_DIGEST_LEN ||
+        imageObject.dataLength + imageObject.SHA256_DIGEST_LEN > updatedImage.length
+      ) {
+        throw new ESPError("SHA recalculation for binary failed");
       }
-
-      return finalImage;
+      updatedImage.set(shaDigestCalculated, imageObject.dataLength);
+      this.info("SHA digest in image updated");
     }
     return updatedImage;
   }
@@ -1939,6 +1928,7 @@ export class ESPLoader {
    * When `options.flashSize` is `"detect"`, the flash ID is read before any file is written
    * (including images that are not at `BOOTLOADER_FLASH_OFFSET`) so the bounds check can
    * use a concrete size. Throws if the flash ID cannot be read or mapped.
+   * Bootloader flash parameters are updated on unpadded image data prior to erasing or writing flash.
    * After each image is written, its MD5 is checked against the digest read from the chip.
    * Verification is skipped in Secure Download Mode and on ESP8266 ROM without the stub.
    * @param {FlashOptions} options FlashOptions to configure how and what to write into flash.
@@ -1977,29 +1967,39 @@ export class ESPLoader {
       }
     }
 
+    // Update image flash parameters on unpadded data before erasing or writing flash
+    const preparedImages: Array<Uint8Array | null> = [];
+    for (let i = 0; i < options.fileArray.length; i++) {
+      this.debug("Data Length " + options.fileArray[i].data.length);
+      let rawImage = options.fileArray[i].data;
+      this.debug("Image Length " + rawImage.length);
+      if (rawImage.length === 0) {
+        this.debug("Warning: File is empty");
+        preparedImages.push(null);
+        continue;
+      }
+
+      rawImage = await this._updateImageFlashParams(
+        rawImage,
+        options.fileArray[i].address,
+        options.flashMode,
+        options.flashFreq,
+        resolvedFlashSize,
+      );
+      preparedImages.push(padTo(rawImage, 4));
+    }
+
     if (this.IS_STUB === true && options.eraseAll === true) {
       await this.eraseFlash();
     }
     let image: Uint8Array, address: number;
     for (let i = 0; i < options.fileArray.length; i++) {
-      this.debug("Data Length " + options.fileArray[i].data.length);
-      image = options.fileArray[i].data;
-      this.debug("Image Length " + image.length);
-      if (image.length === 0) {
-        this.debug("Warning: File is empty");
+      const prepared = preparedImages[i];
+      if (!prepared) {
         continue;
       }
-      image = padTo(image, 4);
-
+      image = prepared;
       address = options.fileArray[i].address;
-
-      image = await this._updateImageFlashParams(
-        image,
-        address,
-        options.flashMode,
-        options.flashFreq,
-        resolvedFlashSize,
-      );
       const calcmd5 = options.calculateMD5Hash ? options.calculateMD5Hash(image) : this.toHex(md5(image));
       this.debug("Image MD5 " + calcmd5);
       const uncsize = image.length;
