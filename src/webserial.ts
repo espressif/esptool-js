@@ -113,6 +113,7 @@ class Transport {
   private lastTraceTime = Date.now();
   private reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   private buffer: Uint8Array = new Uint8Array(0);
+  private readonly dataWaiters = new Set<() => void>();
   private onDeviceLostCallback: (() => void) | null = null;
   /** Cleared by disconnect() so a stream close does not start another read. */
   private reading = false;
@@ -308,6 +309,7 @@ class Transport {
           if (value && value.length) {
             receivedData = true;
             this.buffer = this.appendArray(this.buffer, Uint8Array.from(value));
+            for (const wake of this.dataWaiters) wake();
           }
         }
       } catch (error) {
@@ -447,7 +449,17 @@ class Transport {
           this.buffer = new Uint8Array(0);
           break;
         } else {
-          await sleep(1);
+          // Background tabs throttle polling timers. Wake on serial input and
+          // keep a timer only for the remaining read timeout.
+          await new Promise<void>((resolve) => {
+            const wake = () => {
+              clearTimeout(timer);
+              this.dataWaiters.delete(wake);
+              resolve();
+            };
+            const timer = setTimeout(wake, timeout - (Date.now() - timeStamp));
+            this.dataWaiters.add(wake);
+          });
         }
       }
       if (!readBytes || readBytes.length === 0) {
