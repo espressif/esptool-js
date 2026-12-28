@@ -7909,6 +7909,7 @@ function $216eff205ef04904$export$e772c8ff12451969(ms) {
         this.traceLog = "";
         this.lastTraceTime = Date.now();
         this.buffer = new Uint8Array(0);
+        this.dataWaiters = new Set();
         this.onDeviceLostCallback = null;
         /** Cleared by disconnect() so a stream close does not start another read. */ this.reading = false;
         this.SLIP_END = 0xc0;
@@ -8059,6 +8060,7 @@ function $216eff205ef04904$export$e772c8ff12451969(ms) {
                     if (value && value.length) {
                         receivedData = true;
                         this.buffer = this.appendArray(this.buffer, Uint8Array.from(value));
+                        for (const wake of this.dataWaiters)wake();
                     }
                 }
             } catch (error) {
@@ -8167,7 +8169,17 @@ function $216eff205ef04904$export$e772c8ff12451969(ms) {
                 readBytes = this.buffer;
                 this.buffer = new Uint8Array(0);
                 break;
-            } else await (0, $216eff205ef04904$export$e772c8ff12451969)(1);
+            } else // Background tabs throttle polling timers. Wake on serial input and
+            // keep a timer only for the remaining read timeout.
+            await new Promise((resolve)=>{
+                const wake = ()=>{
+                    clearTimeout(timer);
+                    this.dataWaiters.delete(wake);
+                    resolve();
+                };
+                const timer = setTimeout(wake, timeout - (Date.now() - timeStamp));
+                this.dataWaiters.add(wake);
+            });
             if (!readBytes || readBytes.length === 0) {
                 const msg = payload === null ? "Serial data stream stopped: Possible serial noise or corruption." : "No serial data received.";
                 if (this.tracing) this.trace(msg);
@@ -13449,4 +13461,4 @@ $382e02c9bbd5d50b$var$programButton.onclick = async ()=>{
 $382e02c9bbd5d50b$var$addFileButton.onclick(undefined);
 
 
-//# sourceMappingURL=typescript.02048a71.js.map
+//# sourceMappingURL=typescript.04c2220e.js.map
