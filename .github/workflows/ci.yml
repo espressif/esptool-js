@@ -36,8 +36,8 @@ jobs:
       - name: Upload npm package file
         uses: actions/upload-artifact@v4
         with:
-          name: esptool-js-${{ steps.version.outputs.version }}.tgz
-          path: esptool-js-${{ steps.version.outputs.version }}.tgz
+          name: espressif-esptool-js-${{ steps.version.outputs.version }}.tgz
+          path: espressif-esptool-js-${{ steps.version.outputs.version }}.tgz
 
   preview:
     if: github.event_name == 'pull_request' && github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository

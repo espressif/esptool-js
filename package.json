@@ -1,5 +1,5 @@
 {
-  "name": "esptool-js",
+  "name": "@espressif/esptool-js",
   "version": "0.8.1",
   "type": "module",
   "module": "lib/index.js",
@@ -10,9 +10,12 @@
     "lib",
     "bundle.js"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "npm run clean && tsc && rollup --config",
-    "clean": "rimraf lib bundle.js .parcel-cache esptool-js-*.tgz",
+    "clean": "rimraf lib bundle.js .parcel-cache espressif-esptool-js-*.tgz",
     "format": "prettier --write \"src/**/*.ts\"",
     "genDocs": "rimraf docs && typedoc",
     "lint": "eslint . --ext .ts",

@@ -10,9 +10,9 @@ This repository contains a Javascript implementation of [esptool](https://github
 
 **CDN**
 
-Use `https://unpkg.com/esptool-js/bundle.js` for a single-file browser load. Dependencies such as [pako](https://www.npmjs.com/package/pako) and the [esp-flasher-stub](https://www.npmjs.com/package/esp-flasher-stub) JSON files are inlined, so no import map is required.
+Use `https://unpkg.com/@espressif/esptool-js/bundle.js` for a single-file browser load. Dependencies such as [pako](https://www.npmjs.com/package/pako) and the [esp-flasher-stub](https://www.npmjs.com/package/esp-flasher-stub) JSON files are inlined, so no import map is required.
 
-Unbundled `https://unpkg.com/esptool-js/lib/index.js` is for Node and bundlers. A browser loading `lib/` as native ESM must map bare specifiers. Import maps have no wildcard, so each flasher stub the loader may request needs its own entry:
+Unbundled `https://unpkg.com/@espressif/esptool-js/lib/index.js` is for Node and bundlers. A browser loading `lib/` as native ESM must map bare specifiers. Import maps have no wildcard, so each flasher stub the loader may request needs its own entry:
 
 ```html
 <script type="importmap">
@@ -43,13 +43,13 @@ Unbundled `https://unpkg.com/esptool-js/lib/index.js` is for Node and bundlers. 
 **NPM**
 
 ```bash
-npm install --save esptool-js
+npm install --save @espressif/esptool-js
 ```
 
 **Yarn**
 
 ```bash
-yarn add --save esptool-js
+yarn add --save @espressif/esptool-js
 ```
 
 **Nightly builds** for <a href="https://nightly.link/espressif/esptool-js/workflows/ci/main">ESPTOOL-JS</a>
@@ -70,7 +70,7 @@ import {
   FlashFreqValues,
   FlashSizeValues,
   IEspLoaderTerminal,
-} from "esptool-js";
+} from "@espressif/esptool-js";
 ```
 
 ### 1. Request Serial Port Access
@@ -180,7 +180,7 @@ Keep `eraseAll: false` so only the sectors covered by those regions are erased. 
 `parseIntelHex` throws if two regions share a 4 KiB flash sector, because the erase for each region is rounded to that sector. A HEX file built by encoding a padded `merged.bin` still contains the gap bytes, and flashing it erases the same partitions as the binary.
 
 ```typescript
-import { parseIntelHex } from "esptool-js";
+import { parseIntelHex } from "@espressif/esptool-js";
 
 const segments = parseIntelHex(await file.text());
 await esploader.writeFlash({
@@ -265,7 +265,7 @@ import {
   CustomReset,
   ResetConstructors,
   validateCustomResetStringSequence,
-} from "esptool-js";
+} from "@espressif/esptool-js";
 
 // Option 1: Use built-in reset strategies with custom parameters
 const resetConstructors: ResetConstructors = {
@@ -336,7 +336,7 @@ import {
   FlashModeValues,
   FlashFreqValues,
   FlashSizeValues,
-} from "esptool-js";
+} from "@espressif/esptool-js";
 
 async function flashFirmware() {
   try {
@@ -396,7 +396,7 @@ async function flashFirmware() {
 You can use any JavaScript-compatible terminal by implementing the `IEspLoaderTerminal` interface:
 
 ```typescript
-import { IEspLoaderTerminal } from "esptool-js";
+import { IEspLoaderTerminal } from "@espressif/esptool-js";
 
 const terminal: IEspLoaderTerminal = {
   clean() {
@@ -435,15 +435,15 @@ Then open `http://localhost:1234` in a Chrome browser. The `npm run build` step 
 
 If you are testing the main branch or any Pull Request (PR) artifact you can follow these steps:
 
-1. Get the `esptool-js-<version>.tgz` where `<version>` is the current version and download it.
+1. Get the `espressif-esptool-js-<version>.tgz` where `<version>` is the current version and download it.
 2. Add the following line to your project's package.json dependencies
 
 ```json
 "dependencies": {
-  "esptool-js": "file:../path/to/esptool-js-<version>.tgz"
+  "@espressif/esptool-js": "file:../path/to/espressif-esptool-js-<version>.tgz"
 }
 ```
-3. Use the package like `import "esptool-js/lib/index.js"` when added in package.json as shown before.
+3. Use the package like `import "@espressif/esptool-js/lib/index.js"` when added in package.json as shown before.
 
 ## License
 
