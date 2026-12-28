@@ -1,6 +1,6 @@
 {
   "name": "@espressif/esptool-js",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "type": "module",
   "module": "lib/index.js",
   "main": "lib/index.js",
@@ -20,6 +20,7 @@
     "genDocs": "rimraf docs && typedoc",
     "lint": "eslint . --ext .ts",
     "lintAndFix": "eslint . --ext .ts --fix",
+    "postinstall": "patch-package",
     "prepare": "npm run build",
     "test": "node --test \"test/**/*.test.js\"",
     "prepublishOnly": "npm run test && npm run lint"
@@ -52,13 +53,14 @@
     "eslint-config-prettier": "^8.5.0",
     "eslint-plugin-jsdoc": "^46.4.5",
     "eslint-plugin-prettier": "^4.2.1",
+    "patch-package": "^8.0.1",
     "prettier": "^2.7.1",
     "rimraf": "^3.0.2",
     "rollup": "^3.3.0",
-    "typedoc": "^0.25.13",
+    "typedoc": "^0.28.20",
     "typescript": "^5.3.3"
   },
   "overrides": {
-    "minimatch@>=10": "11.0.1"
+    "minimatch@>=9": "11.0.28"
   }
 }
