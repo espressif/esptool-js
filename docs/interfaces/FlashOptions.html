@@ -16,7 +16,7 @@ FlashOptions</p>
 </div></section>
 <div class="tsd-signature"><span class="tsd-signature-keyword">interface</span> <span class="tsd-kind-interface">FlashOptions</span> <span class="tsd-signature-symbol">{</span><br/>    <a class="tsd-kind-property" href="#calculatemd5hash">calculateMD5Hash</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">image</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Uint8Array</span><span class="tsd-signature-symbol">)</span> <span class="tsd-signature-symbol">=&gt;</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#compress">compress</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#eraseall">eraseAll</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#filearray">fileArray</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-symbol">{</span> <span class="tsd-kind-property">address</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span> <span class="tsd-kind-property">data</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Uint8Array</span> <span class="tsd-signature-symbol">}</span><span class="tsd-signature-symbol">[]</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#flashfreq">flashFreq</a><span class="tsd-signature-symbol">:</span> <a href="../types/FlashFreqValues.html" class="tsd-signature-type tsd-kind-type-alias">FlashFreqValues</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#flashmode">flashMode</a><span class="tsd-signature-symbol">:</span> <a href="../types/FlashModeValues.html" class="tsd-signature-type tsd-kind-type-alias">FlashModeValues</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#flashsize">flashSize</a><span class="tsd-signature-symbol">:</span> <a href="../types/FlashSizeValues.html" class="tsd-signature-type tsd-kind-type-alias">FlashSizeValues</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#reportprogress">reportProgress</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">(</span><br/>        <span class="tsd-kind-parameter">fileIndex</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">written</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">total</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-signature-symbol">)</span> <span class="tsd-signature-symbol">=&gt;</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">;</span><br/><span class="tsd-signature-symbol">}</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/espressif/esptool-js/blob/cf30236d60232fb5698f13654ae6bb323efc5165/src/types/flashOptions.ts#L7">src/types/flashOptions.ts:7</a></li></ul></aside>
+<li>Defined in <a href="https://github.com/espressif/esptool-js/blob/a7d2f6ff48eafa1a51b13986d9ea4a975e565912/src/types/flashOptions.ts#L7">src/types/flashOptions.ts:7</a></li></ul></aside>
 <section class="tsd-panel-group tsd-index-group">
 <section class="tsd-panel tsd-index-panel">
 <details class="tsd-index-content tsd-accordion" open><summary class="tsd-accordion-summary tsd-index-summary"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
@@ -48,49 +48,49 @@ When omitted, the built-in MD5 of the image is used.</p>
 <h4 class="tsd-anchor-link" id="deprecated">Deprecated<a href="#deprecated" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h4><p>Ignored for whether verification runs. Provide it only to supply a custom digest.</p>
 </div></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/espressif/esptool-js/blob/cf30236d60232fb5698f13654ae6bb323efc5165/src/types/flashOptions.ts#L60">src/types/flashOptions.ts:60</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/espressif/esptool-js/blob/a7d2f6ff48eafa1a51b13986d9ea4a975e565912/src/types/flashOptions.ts#L60">src/types/flashOptions.ts:60</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="compress"><span>compress</span><a href="#compress" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">compress</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">boolean</span></div>
 <div class="tsd-comment tsd-typography"><p>Flag indicating whether to compress the data before flashing.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/espressif/esptool-js/blob/cf30236d60232fb5698f13654ae6bb323efc5165/src/types/flashOptions.ts#L42">src/types/flashOptions.ts:42</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/espressif/esptool-js/blob/a7d2f6ff48eafa1a51b13986d9ea4a975e565912/src/types/flashOptions.ts#L42">src/types/flashOptions.ts:42</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="eraseall"><span>erase<wbr/>All</span><a href="#eraseall" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">eraseAll</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">boolean</span></div>
 <div class="tsd-comment tsd-typography"><p>Flag indicating whether to erase all existing data in the flash memory before flashing.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/espressif/esptool-js/blob/cf30236d60232fb5698f13654ae6bb323efc5165/src/types/flashOptions.ts#L36">src/types/flashOptions.ts:36</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/espressif/esptool-js/blob/a7d2f6ff48eafa1a51b13986d9ea4a975e565912/src/types/flashOptions.ts#L36">src/types/flashOptions.ts:36</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="filearray"><span>file<wbr/>Array</span><a href="#filearray" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">fileArray</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-symbol">{</span> <span class="tsd-kind-property">address</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span> <span class="tsd-kind-property">data</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Uint8Array</span> <span class="tsd-signature-symbol">}</span><span class="tsd-signature-symbol">[]</span></div>
 <div class="tsd-comment tsd-typography"><p>An array of file objects representing the data to be flashed.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/espressif/esptool-js/blob/cf30236d60232fb5698f13654ae6bb323efc5165/src/types/flashOptions.ts#L12">src/types/flashOptions.ts:12</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/espressif/esptool-js/blob/a7d2f6ff48eafa1a51b13986d9ea4a975e565912/src/types/flashOptions.ts#L12">src/types/flashOptions.ts:12</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="flashfreq"><span>flash<wbr/>Freq</span><a href="#flashfreq" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">flashFreq</span><span class="tsd-signature-symbol">:</span> <a href="../types/FlashFreqValues.html" class="tsd-signature-type tsd-kind-type-alias">FlashFreqValues</a></div>
 <div class="tsd-comment tsd-typography"><p>The flash frequency to be used (e.g., 40MHz, 80MHz).</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/espressif/esptool-js/blob/cf30236d60232fb5698f13654ae6bb323efc5165/src/types/flashOptions.ts#L24">src/types/flashOptions.ts:24</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/espressif/esptool-js/blob/a7d2f6ff48eafa1a51b13986d9ea4a975e565912/src/types/flashOptions.ts#L24">src/types/flashOptions.ts:24</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="flashmode"><span>flash<wbr/>Mode</span><a href="#flashmode" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">flashMode</span><span class="tsd-signature-symbol">:</span> <a href="../types/FlashModeValues.html" class="tsd-signature-type tsd-kind-type-alias">FlashModeValues</a></div>
 <div class="tsd-comment tsd-typography"><p>The flash mode to be used (e.g., QIO, QOUT, DIO, DOUT).</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/espressif/esptool-js/blob/cf30236d60232fb5698f13654ae6bb323efc5165/src/types/flashOptions.ts#L18">src/types/flashOptions.ts:18</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/espressif/esptool-js/blob/a7d2f6ff48eafa1a51b13986d9ea4a975e565912/src/types/flashOptions.ts#L18">src/types/flashOptions.ts:18</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="flashsize"><span>flash<wbr/>Size</span><a href="#flashsize" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">flashSize</span><span class="tsd-signature-symbol">:</span> <a href="../types/FlashSizeValues.html" class="tsd-signature-type tsd-kind-type-alias">FlashSizeValues</a></div>
 <div class="tsd-comment tsd-typography"><p>The flash size to be used (e.g., detect, keep,256KB, 512KB, 1MB, 2MB, 4MB, 8MB, 16MB, 32MB, 64MB, 128MB).</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/espressif/esptool-js/blob/cf30236d60232fb5698f13654ae6bb323efc5165/src/types/flashOptions.ts#L30">src/types/flashOptions.ts:30</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/espressif/esptool-js/blob/a7d2f6ff48eafa1a51b13986d9ea4a975e565912/src/types/flashOptions.ts#L30">src/types/flashOptions.ts:30</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="reportprogress"><code class="tsd-tag">Optional</code><span>report<wbr/>Progress</span><a href="#reportprogress" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">reportProgress</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">fileIndex</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">,</span> <span class="tsd-kind-parameter">written</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">,</span> <span class="tsd-kind-parameter">total</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">)</span> <span class="tsd-signature-symbol">=&gt;</span> <span class="tsd-signature-type">void</span></div>
@@ -100,7 +100,7 @@ When omitted, the built-in MD5 of the image is used.</p>
 updates and 4-byte padding.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/espressif/esptool-js/blob/cf30236d60232fb5698f13654ae6bb323efc5165/src/types/flashOptions.ts#L51">src/types/flashOptions.ts:51</a></li></ul></aside></section></section></details></div>
+<li>Defined in <a href="https://github.com/espressif/esptool-js/blob/a7d2f6ff48eafa1a51b13986d9ea4a975e565912/src/types/flashOptions.ts#L51">src/types/flashOptions.ts:51</a></li></ul></aside></section></section></details></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">
