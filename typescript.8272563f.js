@@ -7912,6 +7912,7 @@ function $216eff205ef04904$export$e772c8ff12451969(ms) {
         this.dataWaiters = new Set();
         this.onDeviceLostCallback = null;
         /** Cleared by disconnect() so a stream close does not start another read. */ this.reading = false;
+        /** True while readLoop() is running, including the gap before runReadLoop() starts. */ this.readLoopActive = false;
         this.SLIP_END = 0xc0;
         this.SLIP_ESC = 0xdb;
         this.SLIP_ESC_END = 0xdc;
@@ -8013,8 +8014,30 @@ function $216eff205ef04904$export$e772c8ff12451969(ms) {
                 await writer.write(outData);
             } finally{
                 writer.releaseLock();
+                this.notifyWaiters();
             }
         }
+    }
+    /**
+     * Wake readers, drain, and unlock waiters after serial input or a stream lock change.
+     */ notifyWaiters() {
+        for (const wake of this.dataWaiters)wake();
+    }
+    /**
+     * Wait until notifyWaiters() runs or the timeout elapses.
+     * Background tabs throttle polling timers, so callers re-check state after waking.
+     * @param {number} timeoutMs Maximum time to wait.
+     * @returns {Promise<void>} Resolves when notified or the timeout fires.
+     */ waitForNotify(timeoutMs) {
+        return new Promise((resolve)=>{
+            const wake = ()=>{
+                clearTimeout(timer);
+                this.dataWaiters.delete(wake);
+                resolve();
+            };
+            const timer = setTimeout(wake, Math.max(0, timeoutMs));
+            this.dataWaiters.add(wake);
+        });
     }
     /**
      * Append a buffer array after another buffer array
@@ -8033,7 +8056,11 @@ function $216eff205ef04904$export$e772c8ff12451969(ms) {
      * opens the replacement stream while `reading` is set. disconnect() clears it.
      * @returns {Promise<void>} Resolves when the loop stops.
      */ readLoop() {
+        this.reading = true;
+        this.readLoopActive = true;
         const run = this.runReadLoop().finally(()=>{
+            this.readLoopActive = false;
+            this.notifyWaiters();
             if (this.readLoopPromise === run) this.readLoopPromise = undefined;
         });
         this.readLoopPromise = run;
@@ -8060,7 +8087,7 @@ function $216eff205ef04904$export$e772c8ff12451969(ms) {
                     if (value && value.length) {
                         receivedData = true;
                         this.buffer = this.appendArray(this.buffer, Uint8Array.from(value));
-                        for (const wake of this.dataWaiters)wake();
+                        this.notifyWaiters();
                     }
                 }
             } catch (error) {
@@ -8079,8 +8106,9 @@ function $216eff205ef04904$export$e772c8ff12451969(ms) {
             } finally{
                 reader.releaseLock();
                 if (this.reader === reader) this.reader = undefined;
+                this.notifyWaiters();
             }
-            if (fatal || !this.reading) break;
+            if (fatal || !this.reading || !this.device.readable) break;
             // A stream that ends at once, while readable keeps handing back a new one,
             // would spin this loop with no await. Back off, then stop.
             if (receivedData) consecutiveEmptyStreams = 0;
@@ -8106,10 +8134,14 @@ function $216eff205ef04904$export$e772c8ff12451969(ms) {
      * @param {number} maxMs Upper bound on the total wait
      */ async drainInput(quietMs = 100, maxMs = 400) {
         const deadline = Date.now() + maxMs;
-        let lastLength = -1;
-        while(Date.now() < deadline && this.buffer.length !== lastLength){
-            lastLength = this.buffer.length;
-            await (0, $216eff205ef04904$export$e772c8ff12451969)(quietMs);
+        while(Date.now() < deadline){
+            const lastLength = this.buffer.length;
+            const quietDeadline = Date.now() + quietMs;
+            while(this.buffer.length === lastLength && Date.now() < quietDeadline && Date.now() < deadline){
+                const remaining = Math.min(quietDeadline, deadline) - Date.now();
+                await this.waitForNotify(remaining);
+            }
+            if (this.buffer.length === lastLength) break;
         }
         if (this.tracing) this.trace(`Drained ${this.buffer.length} bytes from serial buffer`);
         this.flushInput();
@@ -8122,6 +8154,7 @@ function $216eff205ef04904$export$e772c8ff12451969(ms) {
                     await writer.close();
                 } finally{
                     writer.releaseLock();
+                    this.notifyWaiters();
                 }
             }
         } catch (error) {
@@ -8164,22 +8197,17 @@ function $216eff205ef04904$export$e772c8ff12451969(ms) {
             const timeStamp = Date.now();
             readBytes = new Uint8Array(0);
             // Wait for data to be available, but read all available bytes at once
-            while(Date.now() - timeStamp < timeout)if (this.buffer.length > 0) {
-                // Read all available bytes at once instead of one at a time
-                readBytes = this.buffer;
-                this.buffer = new Uint8Array(0);
-                break;
-            } else // Background tabs throttle polling timers. Wake on serial input and
-            // keep a timer only for the remaining read timeout.
-            await new Promise((resolve)=>{
-                const wake = ()=>{
-                    clearTimeout(timer);
-                    this.dataWaiters.delete(wake);
-                    resolve();
-                };
-                const timer = setTimeout(wake, timeout - (Date.now() - timeStamp));
-                this.dataWaiters.add(wake);
-            });
+            while(Date.now() - timeStamp < timeout){
+                if (this.buffer.length > 0) {
+                    // Read all available bytes at once instead of one at a time
+                    readBytes = this.buffer;
+                    this.buffer = new Uint8Array(0);
+                    break;
+                } else if (!this.reading || !this.readLoopActive) break;
+                else // Background tabs throttle polling timers. Wake on serial input and
+                // keep a timer only for the remaining read timeout.
+                await this.waitForNotify(timeout - (Date.now() - timeStamp));
+            }
             if (!readBytes || readBytes.length === 0) {
                 const msg = payload === null ? "Serial data stream stopped: Possible serial noise or corruption." : "No serial data received.";
                 if (this.tracing) this.trace(msg);
@@ -8259,6 +8287,7 @@ function $216eff205ef04904$export$e772c8ff12451969(ms) {
         } finally{
             reader === null || reader === void 0 || reader.releaseLock();
             if (this.reader === reader) this.reader = undefined;
+            this.notifyWaiters();
         }
     }
     /**
@@ -8354,13 +8383,13 @@ function $216eff205ef04904$export$e772c8ff12451969(ms) {
     /**
      * Wait until the readable and writable streams are unlocked.
      * Gives up after 2 seconds so a stuck reader cannot block close() forever.
-     * @param {number} timeout Milliseconds to sleep between checks.
+     * @param {number} timeout Retained for compatibility. Unlock waits wake when a stream lock is released.
      */ async waitForUnlock(timeout) {
         var _a, _b;
         const deadline = Date.now() + 2000;
         while(((_a = this.device.readable) === null || _a === void 0 ? void 0 : _a.locked) || ((_b = this.device.writable) === null || _b === void 0 ? void 0 : _b.locked)){
             if (Date.now() >= deadline) throw new (0, $f1887d9f177795ef$export$5b519f82636185ec)("Serial streams did not unlock before closing the port");
-            await (0, $216eff205ef04904$export$e772c8ff12451969)(timeout);
+            await this.waitForNotify(Math.min(timeout, deadline - Date.now()));
         }
     }
     /**
@@ -8370,6 +8399,8 @@ function $216eff205ef04904$export$e772c8ff12451969(ms) {
         var _a;
         if (!this.baudrate) return;
         this.reading = false;
+        this.flushInput();
+        this.notifyWaiters();
         if (((_a = this.device.readable) === null || _a === void 0 ? void 0 : _a.locked) && this.reader) // The read loop can release its lock before the driver's cancel promise settles.
         this.reader.cancel().catch((error)=>this.trace("Serial reader cancellation failed: " + error));
         await this.waitForUnlock(10);
@@ -11816,8 +11847,8 @@ class $b9be20b2c9078c9b$export$b0f7a6c745790308 {
             } else blocks = await this.flashBegin(uncsize, address);
             let seq = 0;
             let bytesSent = 0;
-            // Progress is reported in image bytes, not compressed bytes, so that
-            // written/total match the file and the flash offsets being written.
+            // Progress is reported in uncompressed prepared-image bytes, not compressed
+            // bytes, so written/total match the flash offsets being written.
             const totalBytes = uncsize;
             if (options.reportProgress) options.reportProgress(i, 0, totalBytes);
             let d = new Date();
@@ -13482,4 +13513,4 @@ $382e02c9bbd5d50b$var$programButton.onclick = async ()=>{
 $382e02c9bbd5d50b$var$addFileButton.onclick(undefined);
 
 
-//# sourceMappingURL=typescript.d0d49880.js.map
+//# sourceMappingURL=typescript.8272563f.js.map
