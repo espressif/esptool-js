@@ -1,6 +1,6 @@
 {
   "name": "@espressif/esptool-js",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "type": "module",
   "module": "lib/index.js",
   "main": "lib/index.js",
