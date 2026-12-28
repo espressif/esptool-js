@@ -11783,7 +11783,9 @@ class $b9be20b2c9078c9b$export$b0f7a6c745790308 {
             } else blocks = await this.flashBegin(uncsize, address);
             let seq = 0;
             let bytesSent = 0;
-            const totalBytes = image.length;
+            // Progress is reported in image bytes, not compressed bytes, so that
+            // written/total match the file and the flash offsets being written.
+            const totalBytes = uncsize;
             if (options.reportProgress) options.reportProgress(i, 0, totalBytes);
             let d = new Date();
             const t1 = d.getTime();
@@ -11831,7 +11833,7 @@ class $b9be20b2c9078c9b$export$b0f7a6c745790308 {
                 bytesSent += block.length;
                 imageOffset += blockSize;
                 seq++;
-                if (options.reportProgress) options.reportProgress(i, bytesSent, totalBytes);
+                if (options.reportProgress) options.reportProgress(i, options.compress ? totalLenUncompressed : bytesSent, totalBytes);
             }
             if (this.IS_STUB) {
                 if (options.compress) await this.flashDeflFinish(false, timeout);
@@ -13447,4 +13449,4 @@ $382e02c9bbd5d50b$var$programButton.onclick = async ()=>{
 $382e02c9bbd5d50b$var$addFileButton.onclick(undefined);
 
 
-//# sourceMappingURL=typescript.b8f2f649.js.map
+//# sourceMappingURL=typescript.02048a71.js.map
