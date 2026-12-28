@@ -82,10 +82,10 @@ jobs:
             body += "1. Add the package to your project's `dependencies`:\n\n";
             body += "```json\n";
             body += "\"dependencies\": {\n";
-            body += "  \"esptool-js\": \"file:../path/to/esptool-js-<version>.tgz\"\n";
+            body += "  \"@espressif/esptool-js\": \"file:../path/to/espressif-esptool-js-<version>.tgz\"\n";
             body += "}\n";
             body += "```\n\n";
-            body += "2. Import it as `esptool-js/lib/index.js`.\n";
+            body += "2. Import it as `@espressif/esptool-js/lib/index.js`.\n";
 
             const jobs = await github.paginate(
               github.rest.actions.listJobsForWorkflowRun, {owner, repo, run_id});

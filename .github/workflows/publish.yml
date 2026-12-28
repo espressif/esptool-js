@@ -32,11 +32,11 @@ jobs:
       - name: Upload package file
         uses: actions/upload-artifact@v7
         with:
-          name: esptool-js-${{ steps.version.outputs.version }}.tgz
-          path: esptool-js-${{ steps.version.outputs.version }}.tgz
+          name: espressif-esptool-js-${{ steps.version.outputs.version }}.tgz
+          path: espressif-esptool-js-${{ steps.version.outputs.version }}.tgz
       - uses: ncipollo/release-action@v1
         with:
-          artifacts: "./esptool-js-${{ steps.version.outputs.version }}.tgz"
+          artifacts: "./espressif-esptool-js-${{ steps.version.outputs.version }}.tgz"
           name: Espressif ESPTOOL-JS ${{ github.ref }}
           draft: true
           body: |

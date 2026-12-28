@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.8.2](https://github.com/espressif/esptool-js/releases/tag/v0.8.1) - 2026-12-28
+
+### Features & Enhancements
+
+- The npm package is now `@espressif/esptool-js`. Install with `npm install @espressif/esptool-js` and import from `@espressif/esptool-js`. After this release, `esptool-js` will be deprecated in favor of the scoped name.
+
 ## [v0.8.1](https://github.com/espressif/esptool-js/releases/tag/v0.8.1) - 2026-12-28
 
 ### Bug Fixes
