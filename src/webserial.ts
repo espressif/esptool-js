@@ -117,6 +117,8 @@ class Transport {
   private onDeviceLostCallback: (() => void) | null = null;
   /** Cleared by disconnect() so a stream close does not start another read. */
   private reading = false;
+  /** True while readLoop() is running, including the gap before runReadLoop() starts. */
+  private readLoopActive = false;
   /** In-flight readLoop(), so disconnect() can wait for the reader to drop its lock. */
   private readLoopPromise: Promise<void> | undefined;
 
@@ -254,8 +256,34 @@ class Transport {
         await writer.write(outData);
       } finally {
         writer.releaseLock();
+        this.notifyWaiters();
       }
     }
+  }
+
+  /**
+   * Wake readers, drain, and unlock waiters after serial input or a stream lock change.
+   */
+  private notifyWaiters() {
+    for (const wake of this.dataWaiters) wake();
+  }
+
+  /**
+   * Wait until notifyWaiters() runs or the timeout elapses.
+   * Background tabs throttle polling timers, so callers re-check state after waking.
+   * @param {number} timeoutMs Maximum time to wait.
+   * @returns {Promise<void>} Resolves when notified or the timeout fires.
+   */
+  private waitForNotify(timeoutMs: number): Promise<void> {
+    return new Promise<void>((resolve) => {
+      const wake = () => {
+        clearTimeout(timer);
+        this.dataWaiters.delete(wake);
+        resolve();
+      };
+      const timer = setTimeout(wake, Math.max(0, timeoutMs));
+      this.dataWaiters.add(wake);
+    });
   }
 
   /**
@@ -278,7 +306,11 @@ class Transport {
    * @returns {Promise<void>} Resolves when the loop stops.
    */
   readLoop(): Promise<void> {
+    this.reading = true;
+    this.readLoopActive = true;
     const run = this.runReadLoop().finally(() => {
+      this.readLoopActive = false;
+      this.notifyWaiters();
       if (this.readLoopPromise === run) {
         this.readLoopPromise = undefined;
       }
@@ -309,7 +341,7 @@ class Transport {
           if (value && value.length) {
             receivedData = true;
             this.buffer = this.appendArray(this.buffer, Uint8Array.from(value));
-            for (const wake of this.dataWaiters) wake();
+            this.notifyWaiters();
           }
         }
       } catch (error) {
@@ -335,8 +367,9 @@ class Transport {
         if (this.reader === reader) {
           this.reader = undefined;
         }
+        this.notifyWaiters();
       }
-      if (fatal || !this.reading) {
+      if (fatal || !this.reading || !this.device.readable) {
         break;
       }
       // A stream that ends at once, while readable keeps handing back a new one,
@@ -368,10 +401,16 @@ class Transport {
    */
   async drainInput(quietMs = 100, maxMs = 400) {
     const deadline = Date.now() + maxMs;
-    let lastLength = -1;
-    while (Date.now() < deadline && this.buffer.length !== lastLength) {
-      lastLength = this.buffer.length;
-      await sleep(quietMs);
+    while (Date.now() < deadline) {
+      const lastLength = this.buffer.length;
+      const quietDeadline = Date.now() + quietMs;
+      while (this.buffer.length === lastLength && Date.now() < quietDeadline && Date.now() < deadline) {
+        const remaining = Math.min(quietDeadline, deadline) - Date.now();
+        await this.waitForNotify(remaining);
+      }
+      if (this.buffer.length === lastLength) {
+        break;
+      }
     }
     if (this.tracing) {
       this.trace(`Drained ${this.buffer.length} bytes from serial buffer`);
@@ -387,6 +426,7 @@ class Transport {
           await writer.close();
         } finally {
           writer.releaseLock();
+          this.notifyWaiters();
         }
       }
     } catch (error) {
@@ -448,18 +488,12 @@ class Transport {
           readBytes = this.buffer;
           this.buffer = new Uint8Array(0);
           break;
+        } else if (!this.reading || !this.readLoopActive) {
+          break;
         } else {
           // Background tabs throttle polling timers. Wake on serial input and
           // keep a timer only for the remaining read timeout.
-          await new Promise<void>((resolve) => {
-            const wake = () => {
-              clearTimeout(timer);
-              this.dataWaiters.delete(wake);
-              resolve();
-            };
-            const timer = setTimeout(wake, timeout - (Date.now() - timeStamp));
-            this.dataWaiters.add(wake);
-          });
+          await this.waitForNotify(timeout - (Date.now() - timeStamp));
         }
       }
       if (!readBytes || readBytes.length === 0) {
@@ -570,6 +604,7 @@ class Transport {
       if (this.reader === reader) {
         this.reader = undefined;
       }
+      this.notifyWaiters();
     }
   }
 
@@ -677,7 +712,7 @@ class Transport {
   /**
    * Wait until the readable and writable streams are unlocked.
    * Gives up after 2 seconds so a stuck reader cannot block close() forever.
-   * @param {number} timeout Milliseconds to sleep between checks.
+   * @param {number} timeout Retained for compatibility. Unlock waits wake when a stream lock is released.
    */
   async waitForUnlock(timeout: number) {
     const deadline = Date.now() + 2000;
@@ -685,7 +720,7 @@ class Transport {
       if (Date.now() >= deadline) {
         throw new ESPError("Serial streams did not unlock before closing the port");
       }
-      await sleep(timeout);
+      await this.waitForNotify(Math.min(timeout, deadline - Date.now()));
     }
   }
 
@@ -698,6 +733,8 @@ class Transport {
       return;
     }
     this.reading = false;
+    this.flushInput();
+    this.notifyWaiters();
     if (this.device.readable?.locked && this.reader) {
       // The read loop can release its lock before the driver's cancel promise settles.
       this.reader.cancel().catch((error) => this.trace("Serial reader cancellation failed: " + error));

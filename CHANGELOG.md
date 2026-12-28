@@ -1,10 +1,11 @@
 # Changelog
 
-## Unreleased
+## [v0.8.1](https://github.com/espressif/esptool-js/releases/tag/v0.8.1) - 2026-12-28
 
 ### Bug Fixes
 
 - Fix `_updateImageFlashParams()` SHA-256 recalculation for ESP32-family bootloader images: detect `append_digest` via `0x01` instead of `0x31`, hash the `[0, dataLength)` prefix instead of trailing bytes, advance past the 16-byte-aligned checksum byte (`+ 1`) in `ESP32FirmwareImage.loadFromFile()` and `save()`, fix `DataView` `byteOffset` / unsigned `readUInt32LE` / truncation checks in firmware image parsing, verify the XOR checksum and original SHA-256 before modifying flash params, and run `_updateImageFlashParams()` before 4-byte padding in `writeFlash()`.
+- Wake `drainInput()` and `waitForUnlock()` on serial or lock events instead of timer polling, and fail a pending `read()` immediately when the port disconnects or the read loop stops.
 
 ## [v0.8.0](https://github.com/espressif/esptool-js/releases/tag/v0.8.0) - 2026-12-24
 
