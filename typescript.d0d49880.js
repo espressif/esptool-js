@@ -8738,7 +8738,7 @@ function $cd67366136220ea9$export$553f8b4cfe8b575a(position, size) {
  * @param {number} offset data start offset
  * @returns {number} The read UINT32 value
  */ function $cd67366136220ea9$var$readUInt32LE(data, offset) {
-    return data[offset] | data[offset + 1] << 8 | data[offset + 2] << 16 | data[offset + 3] << 24;
+    return (data[offset] | data[offset + 1] << 8 | data[offset + 2] << 16 | data[offset + 3] << 24) >>> 0;
 }
 class $cd67366136220ea9$export$e57b589d895eacab {
     constructor(addr, data, fileOffs = null, flags = 0){
@@ -8795,12 +8795,13 @@ class $cd67366136220ea9$export$584af0585636cbca {
         this.flashMode = 0;
         this.flashSizeFreq = 0;
         this.checksum = 0;
-        this.datalength = 0;
+        this.dataLength = 0;
         this.IROM_ALIGN = 0;
         this.MMU_PAGE_SIZE_CONF = []; // Default is an empty array
         this.ROM_LOADER = rom;
     }
     loadCommonHeader(data, offset, expectedMagic) {
+        if (offset + 8 > data.length) throw new (0, $f1887d9f177795ef$export$5b519f82636185ec)("Truncated firmware image reading common header");
         const magic = data[offset];
         const segments = data[offset + 1];
         this.flashMode = data[offset + 2];
@@ -8811,14 +8812,20 @@ class $cd67366136220ea9$export$584af0585636cbca {
     }
     verify() {
         if (this.segments.length > 16) throw new (0, $f1887d9f177795ef$export$5b519f82636185ec)(`Invalid segment count ${this.segments.length} (max 16). ` + "Usually this indicates a linker script problem.");
+        const calculatedChecksum = this.calculateChecksum();
+        if (this.checksum !== calculatedChecksum) throw new (0, $f1887d9f177795ef$export$5b519f82636185ec)(`Checksum failed. Calculated 0x${calculatedChecksum.toString(16)} read 0x${this.checksum.toString(16)}`);
     }
     loadSegment(data, offset, isIromSegment = false) {
+        if (offset + 8 > data.length) throw new (0, $f1887d9f177795ef$export$5b519f82636185ec)("Truncated firmware image reading segment header");
         const fileOffs = offset;
         const segmentAddr = $cd67366136220ea9$var$readUInt32LE(data, offset);
         const segmentSize = $cd67366136220ea9$var$readUInt32LE(data, offset + 4);
         this.warnIfUnusualSegment(segmentAddr, segmentSize, isIromSegment);
+        if (offset + 8 + segmentSize > data.length) {
+            const actualLength = Math.max(0, data.length - (offset + 8));
+            throw new (0, $f1887d9f177795ef$export$5b519f82636185ec)(`End of file reading segment 0x${segmentAddr.toString(16)}, length ${segmentSize} (actual length ${actualLength})`);
+        }
         const segmentData = data.slice(offset + 8, offset + 8 + segmentSize);
-        if (segmentData.length < segmentSize) throw new (0, $f1887d9f177795ef$export$5b519f82636185ec)(`End of file reading segment 0x${segmentAddr.toString(16)}, length ${segmentSize} (actual length ${segmentData.length})`);
         const segment = new $cd67366136220ea9$export$e57b589d895eacab(segmentAddr, segmentData, fileOffs);
         this.segments.push(segment);
         return segment;
@@ -8887,6 +8894,7 @@ class $cd67366136220ea9$export$584af0585636cbca {
         // Skip the padding. The checksum is stored in the last byte so that the
         // file is a multiple of 16 bytes.
         const alignedOffset = $cd67366136220ea9$export$553f8b4cfe8b575a(offset, 16);
+        if (alignedOffset >= data.length) throw new (0, $f1887d9f177795ef$export$5b519f82636185ec)("Truncated firmware image before checksum");
         return data[alignedOffset];
     }
     /**
@@ -9000,7 +9008,6 @@ class $9caff50b28779aaa$export$2f6fb873c909bdc7 extends (0, $cd67366136220ea9$ex
         this.maxRevFull = 0;
         this.storedDigest = null;
         this.calcDigest = null;
-        this.dataLength = 0;
         this.IROM_ALIGN = 65536;
         this.ROM_LOADER = rom;
         this.appendDigest = appendDigest;
@@ -9022,8 +9029,9 @@ class $9caff50b28779aaa$export$2f6fb873c909bdc7 extends (0, $cd67366136220ea9$ex
         }
         // Read checksum
         this.checksum = this.readChecksum(binaryData, offset);
-        offset = (0, $cd67366136220ea9$export$553f8b4cfe8b575a)(offset, 16);
+        offset = (0, $cd67366136220ea9$export$553f8b4cfe8b575a)(offset, 16) + 1;
         if (this.appendDigest) {
+            if (offset + this.SHA256_DIGEST_LEN > binaryData.length) throw new (0, $f1887d9f177795ef$export$5b519f82636185ec)("Truncated firmware image before SHA-256 digest");
             const end = offset;
             this.storedDigest = binaryData.slice(offset, offset + this.SHA256_DIGEST_LEN);
             const shaDigest = await crypto.subtle.digest("SHA-256", binaryData.slice(start, end));
@@ -9031,6 +9039,17 @@ class $9caff50b28779aaa$export$2f6fb873c909bdc7 extends (0, $cd67366136220ea9$ex
             this.dataLength = end - start;
         }
         this.verify();
+    }
+    /**
+     * Check whether the loaded image has a valid SHA-256 digest when `appendDigest` is enabled.
+     * @returns {boolean} True when digest is not appended or calculated digest matches stored digest.
+     */ hasValidDigest() {
+        if (!this.appendDigest) return true;
+        if (this.calcDigest === null || this.storedDigest === null || this.storedDigest.length !== this.SHA256_DIGEST_LEN || this.calcDigest.length !== this.SHA256_DIGEST_LEN) return false;
+        for(let i = 0; i < this.SHA256_DIGEST_LEN; i++){
+            if (this.calcDigest[i] !== this.storedDigest[i]) return false;
+        }
+        return true;
     }
     isFlashAddr(addr) {
         return this.ROM_LOADER.IROM_MAP_START <= addr && addr < this.ROM_LOADER.IROM_MAP_END || this.ROM_LOADER.DROM_MAP_START <= addr && addr < this.ROM_LOADER.DROM_MAP_END;
@@ -9087,7 +9106,7 @@ class $9caff50b28779aaa$export$2f6fb873c909bdc7 extends (0, $cd67366136220ea9$ex
                 totalSegments++;
             }
             this.appendChecksum(output, offset, checksum);
-            offset = (0, $cd67366136220ea9$export$553f8b4cfe8b575a)(offset, 16);
+            offset = (0, $cd67366136220ea9$export$553f8b4cfe8b575a)(offset, 16) + 1;
             // Write flash segments
             for (const segment of flashSegments.reverse()){
                 let padLen = this.getAlignmentDataNeeded(segment, offset);
@@ -9160,7 +9179,7 @@ class $9caff50b28779aaa$export$2f6fb873c909bdc7 extends (0, $cd67366136220ea9$ex
         // Append checksum after all segments are written
         if (!this.ramOnlyHeader) {
             this.appendChecksum(output, offset, checksum);
-            offset = (0, $cd67366136220ea9$export$553f8b4cfe8b575a)(offset, 16);
+            offset = (0, $cd67366136220ea9$export$553f8b4cfe8b575a)(offset, 16) + 1;
         }
         const imageLength = offset;
         // Go back to the initial header and write the new segment count
@@ -9188,7 +9207,8 @@ class $9caff50b28779aaa$export$2f6fb873c909bdc7 extends (0, $cd67366136220ea9$ex
         return output;
     }
     loadExtendedHeader(data, offset) {
-        const view = new DataView(data.buffer, offset);
+        if (offset + 16 > data.length) throw new (0, $f1887d9f177795ef$export$5b519f82636185ec)("Truncated firmware image extended header");
+        const view = new DataView(data.buffer, data.byteOffset + offset, 16);
         this.wpPin = view.getUint8(0);
         const driveConfig = view.getUint8(1);
         [this.clkDrv, this.qDrv] = this.splitByte(driveConfig);
@@ -9204,7 +9224,7 @@ class $9caff50b28779aaa$export$2f6fb873c909bdc7 extends (0, $cd67366136220ea9$ex
         // Last byte is append_digest validation
         const appendDigest = view.getUint8(15);
         if (appendDigest === 0 || appendDigest === 1) this.appendDigest = appendDigest === 1;
-        else throw new Error(`Invalid value for append_digest field (0x${appendDigest.toString(16)}). Should be 0 or 1.`);
+        else throw new (0, $f1887d9f177795ef$export$5b519f82636185ec)(`Invalid value for append_digest field (0x${appendDigest.toString(16)}). Should be 0 or 1.`);
     }
     saveExtendedHeader(output, offset) {
         var _a;
@@ -9503,6 +9523,7 @@ async function $25d8e6fcf26795d1$export$cd945b8ec6c09481(rom, imageData) {
     }
     return image;
 }
+
 
 
 
@@ -11671,15 +11692,17 @@ class $b9be20b2c9078c9b$export$b0f7a6c745790308 {
             this.info("Warning: Image file at 0x" + address.toString(16) + " doesn't look like an image file, so not changing any flash settings.");
             return image;
         }
-        // Verify this is a valid image
+        // Verify this is a valid image (structure, checksum, and original SHA-256 digest if appended)
+        let imageObject;
         try {
-            const imageObject = await (0, $25d8e6fcf26795d1$export$cd945b8ec6c09481)(this.chip, image);
-            imageObject.verify();
+            imageObject = await (0, $25d8e6fcf26795d1$export$cd945b8ec6c09481)(this.chip, image);
+            if (imageObject instanceof (0, $9caff50b28779aaa$export$2f6fb873c909bdc7) && !imageObject.hasValidDigest()) throw new (0, $f1887d9f177795ef$export$5b519f82636185ec)("Original SHA-256 digest mismatch " + `(calculated ${imageObject.calcDigest ? this.toHex(imageObject.calcDigest) : "none"}, ` + `stored ${imageObject.storedDigest ? this.toHex(imageObject.storedDigest) : "none"})`);
         } catch (error) {
-            this.debug(`Warning: Image file at 0x${address.toString(16)} is not a valid ${this.chip.CHIP_NAME} image, so not changing any flash settings.`);
+            if (!(error instanceof (0, $f1887d9f177795ef$export$5b519f82636185ec))) throw error;
+            this.info(`Warning: Image file at 0x${address.toString(16)} is not a valid ${this.chip.CHIP_NAME} image ` + `(${error.message}), so not changing any flash settings.`);
             return image;
         }
-        const shaAppended = this.chip.CHIP_NAME !== "ESP8266" && image[23] === 0x31; // '1' character code
+        const shaAppended = imageObject instanceof (0, $9caff50b28779aaa$export$2f6fb873c909bdc7) && imageObject.appendDigest;
         if (flashMode !== "keep") {
             const flashModes = {
                 qio: 0,
@@ -11697,36 +11720,25 @@ class $b9be20b2c9078c9b$export$b0f7a6c745790308 {
         }
         let aFlashSize = flashSizeFreq & 0xf0;
         if (flashSize !== "keep") aFlashSize = this.parseFlashSizeArg(flashSize);
-        const flashParams = aFlashMode << 8 | aFlashFreq + aFlashSize;
+        const targetFlashSizeFreq = aFlashFreq + aFlashSize;
+        if (image[2] === aFlashMode && image[3] === targetFlashSizeFreq) {
+            this.info("Flash params unchanged; not modifying image");
+            return image;
+        }
+        const flashParams = aFlashMode << 8 | targetFlashSizeFreq;
         this.info("Flash params set to " + flashParams.toString(16));
         // Create a copy of the image to modify
         const updatedImage = new Uint8Array(image);
         // Flash mode is stored as a single byte at offset 2
         if (image[2] !== aFlashMode) updatedImage[2] = aFlashMode;
         // Flash size and frequency are combined in a single byte at offset 3
-        if (image[3] !== aFlashFreq + aFlashSize) updatedImage[3] = aFlashFreq + aFlashSize;
+        if (image[3] !== targetFlashSizeFreq) updatedImage[3] = targetFlashSizeFreq;
         // Recalculate SHA digest if needed
         if (shaAppended) {
-            // Create image object to get data length
-            const imageObject = await (0, $25d8e6fcf26795d1$export$cd945b8ec6c09481)(this.chip, updatedImage);
-            // Get the image data before SHA digest
-            const imageDataBeforeSha = updatedImage.slice(0, imageObject.datalength);
-            // Get the image data after SHA digest
-            const imageDataAfterSha = updatedImage.slice(imageObject.datalength + imageObject.SHA256_DIGEST_LEN);
-            // Calculate new SHA digest
-            const shaDigestCalculated = await crypto.subtle.digest("SHA-256", imageDataAfterSha);
-            const shaDigestCalculatedUintArray = new Uint8Array(shaDigestCalculated);
-            // Combine all parts
-            const finalImage = new Uint8Array(imageDataBeforeSha.length + shaDigestCalculatedUintArray.length + imageDataAfterSha.length);
-            finalImage.set(imageDataBeforeSha, 0);
-            finalImage.set(shaDigestCalculatedUintArray, imageDataBeforeSha.length);
-            finalImage.set(imageDataAfterSha, imageDataBeforeSha.length + shaDigestCalculatedUintArray.length);
-            // Get the SHA digest stored in the image
-            const imageStoredSha = finalImage.slice(imageObject.datalength, imageObject.datalength + imageObject.SHA256_DIGEST_LEN);
-            // Compare calculated and stored SHA digests
-            if (this.transport.hexify(shaDigestCalculatedUintArray) === this.transport.hexify(imageStoredSha)) this.info("SHA digest in image updated");
-            else this.info("WARNING: SHA recalculation for binary failed!\n" + `\tExpected calculated SHA: ${this.transport.hexify(shaDigestCalculatedUintArray)}\n` + `\tSHA stored in binary:    ${this.transport.hexify(imageStoredSha)}`);
-            return finalImage;
+            const shaDigestCalculated = new Uint8Array(await crypto.subtle.digest("SHA-256", updatedImage.subarray(0, imageObject.dataLength)));
+            if (shaDigestCalculated.length !== imageObject.SHA256_DIGEST_LEN || imageObject.dataLength + imageObject.SHA256_DIGEST_LEN > updatedImage.length) throw new (0, $f1887d9f177795ef$export$5b519f82636185ec)("SHA recalculation for binary failed");
+            updatedImage.set(shaDigestCalculated, imageObject.dataLength);
+            this.info("SHA digest in image updated");
         }
         return updatedImage;
     }
@@ -11745,6 +11757,7 @@ class $b9be20b2c9078c9b$export$b0f7a6c745790308 {
      * When `options.flashSize` is `"detect"`, the flash ID is read before any file is written
      * (including images that are not at `BOOTLOADER_FLASH_OFFSET`) so the bounds check can
      * use a concrete size. Throws if the flash ID cannot be read or mapped.
+     * Bootloader flash parameters are updated on unpadded image data prior to erasing or writing flash.
      * After each image is written, its MD5 is checked against the digest read from the chip.
      * Verification is skipped in Secure Download Mode and on ESP8266 ROM without the stub.
      * @param {FlashOptions} options FlashOptions to configure how and what to write into flash.
@@ -11768,19 +11781,27 @@ class $b9be20b2c9078c9b$export$b0f7a6c745790308 {
                 if (options.fileArray[i].data.length + options.fileArray[i].address > flashEnd) throw new (0, $f1887d9f177795ef$export$5b519f82636185ec)(`File ${i + 1} doesn't fit in the available flash`);
             }
         }
+        // Update image flash parameters on unpadded data before erasing or writing flash
+        const preparedImages = [];
+        for(let i = 0; i < options.fileArray.length; i++){
+            this.debug("Data Length " + options.fileArray[i].data.length);
+            let rawImage = options.fileArray[i].data;
+            this.debug("Image Length " + rawImage.length);
+            if (rawImage.length === 0) {
+                this.debug("Warning: File is empty");
+                preparedImages.push(null);
+                continue;
+            }
+            rawImage = await this._updateImageFlashParams(rawImage, options.fileArray[i].address, options.flashMode, options.flashFreq, resolvedFlashSize);
+            preparedImages.push((0, $216eff205ef04904$export$fcbe1efa6919329)(rawImage, 4));
+        }
         if (this.IS_STUB === true && options.eraseAll === true) await this.eraseFlash();
         let image, address;
         for(let i = 0; i < options.fileArray.length; i++){
-            this.debug("Data Length " + options.fileArray[i].data.length);
-            image = options.fileArray[i].data;
-            this.debug("Image Length " + image.length);
-            if (image.length === 0) {
-                this.debug("Warning: File is empty");
-                continue;
-            }
-            image = (0, $216eff205ef04904$export$fcbe1efa6919329)(image, 4);
+            const prepared = preparedImages[i];
+            if (!prepared) continue;
+            image = prepared;
             address = options.fileArray[i].address;
-            image = await this._updateImageFlashParams(image, address, options.flashMode, options.flashFreq, resolvedFlashSize);
             const calcmd5 = options.calculateMD5Hash ? options.calculateMD5Hash(image) : this.toHex((0, $d66212065e152aff$export$a58ec6a60c09ca72)(image));
             this.debug("Image MD5 " + calcmd5);
             const uncsize = image.length;
@@ -13461,4 +13482,4 @@ $382e02c9bbd5d50b$var$programButton.onclick = async ()=>{
 $382e02c9bbd5d50b$var$addFileButton.onclick(undefined);
 
 
-//# sourceMappingURL=typescript.04c2220e.js.map
+//# sourceMappingURL=typescript.d0d49880.js.map
