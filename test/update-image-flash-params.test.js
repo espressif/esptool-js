@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { ESPLoader, ESPError } from "../lib/index.js";
 import { loadFirmwareImage } from "../lib/image/index.js";
@@ -20,11 +19,11 @@ function makeLoader(chip) {
   return { loader, logs };
 }
 
-function sha256(bytes) {
-  return new Uint8Array(createHash("sha256").update(bytes).digest());
+async function sha256(bytes) {
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
 }
 
-function buildEsp32Image({
+async function buildEsp32Image({
   chipId = 0,
   flashMode = 0x02,
   flashSizeFreq = 0x20,
@@ -51,7 +50,7 @@ function buildEsp32Image({
   image.set(payload, segStart + 8);
   image[checksumOffset] = checksum(payload, ESP_CHECKSUM_MAGIC);
 
-  if (appendDigest) image.set(sha256(image.subarray(0, dataLength)), dataLength);
+  if (appendDigest) image.set(await sha256(image.subarray(0, dataLength)), dataLength);
   if (trailingBytes.length > 0) image.set(trailingBytes, dataLength + digestLen);
   return { image, checksumOffset, dataLength };
 }
@@ -60,7 +59,7 @@ test("_updateImageFlashParams updates header and SHA-256 on ESP32 and ESP32-S3, 
   const trailing = new Uint8Array([0xde, 0xad, 0xbe, 0xef]);
   for (const chip of [new ESP32ROM(), new ESP32S3ROM()]) {
     const { loader, logs } = makeLoader(chip);
-    const { image, checksumOffset, dataLength } = buildEsp32Image({
+    const { image, checksumOffset, dataLength } = await buildEsp32Image({
       chipId: chip.IMAGE_CHIP_ID,
       trailingBytes: trailing,
     });
@@ -79,7 +78,7 @@ test("_updateImageFlashParams updates header and SHA-256 on ESP32 and ESP32-S3, 
     assert.equal(updated[2], 0x00);
     assert.equal(updated[3], 0x3f);
     assert.equal(updated[checksumOffset], image[checksumOffset]);
-    assert.deepEqual(updated.subarray(dataLength, dataLength + 32), sha256(updated.subarray(0, dataLength)));
+    assert.deepEqual(updated.subarray(dataLength, dataLength + 32), await sha256(updated.subarray(0, dataLength)));
     assert.deepEqual(updated.subarray(dataLength + 32), trailing);
     assert.ok(logs.includes("SHA digest in image updated"));
 
@@ -99,7 +98,7 @@ test("_updateImageFlashParams handles 16-byte alignment boundaries around checks
   for (const c of cases) {
     const { loader } = makeLoader(chip);
     const payload = new Uint8Array(c.payloadLen).map((_, idx) => (idx + 1) & 0xff);
-    const { image, checksumOffset, dataLength } = buildEsp32Image({
+    const { image, checksumOffset, dataLength } = await buildEsp32Image({
       chipId: chip.IMAGE_CHIP_ID,
       segmentAddr: c.segmentAddr,
       payload,
@@ -109,7 +108,7 @@ test("_updateImageFlashParams handles 16-byte alignment boundaries around checks
 
     const updated = await loader._updateImageFlashParams(image, chip.BOOTLOADER_FLASH_OFFSET, "qout", "40m", "4MB");
     assert.equal(updated[checksumOffset], image[checksumOffset], c.name);
-    assert.deepEqual(updated.subarray(dataLength, dataLength + 32), sha256(updated.subarray(0, dataLength)), c.name);
+    assert.deepEqual(updated.subarray(dataLength, dataLength + 32), await sha256(updated.subarray(0, dataLength)), c.name);
 
     const reloaded = await loadFirmwareImage(chip, updated);
     assert.ok(reloaded instanceof ESP32FirmwareImage);
@@ -119,7 +118,7 @@ test("_updateImageFlashParams handles 16-byte alignment boundaries around checks
 
 test("_updateImageFlashParams skips SHA-256 when append_digest is 0, params match, or address is not bootloader", async () => {
   const chip = new ESP32ROM();
-  const { image: noDigest, checksumOffset } = buildEsp32Image({ chipId: chip.IMAGE_CHIP_ID, appendDigest: false });
+  const { image: noDigest, checksumOffset } = await buildEsp32Image({ chipId: chip.IMAGE_CHIP_ID, appendDigest: false });
   const { loader: l1, logs: logs1 } = makeLoader(chip);
   const updatedNoDigest = await l1._updateImageFlashParams(noDigest, chip.BOOTLOADER_FLASH_OFFSET, "qio", "80m", "8MB");
   assert.equal(updatedNoDigest[2], 0x00);
@@ -127,7 +126,7 @@ test("_updateImageFlashParams skips SHA-256 when append_digest is 0, params matc
   assert.equal(updatedNoDigest[checksumOffset], noDigest[checksumOffset]);
   assert.ok(!logs1.includes("SHA digest in image updated"));
 
-  const { image } = buildEsp32Image({ chipId: chip.IMAGE_CHIP_ID });
+  const { image } = await buildEsp32Image({ chipId: chip.IMAGE_CHIP_ID });
   const { loader: l2, logs: logs2 } = makeLoader(chip);
   assert.equal(await l2._updateImageFlashParams(image, chip.BOOTLOADER_FLASH_OFFSET, "dio", "40m", "4MB"), image);
   assert.ok(logs2.includes("Flash params unchanged; not modifying image"));
@@ -138,7 +137,7 @@ test("_updateImageFlashParams skips SHA-256 when append_digest is 0, params matc
 
 test("_updateImageFlashParams warns and leaves invalid images untouched", async () => {
   const chip = new ESP32ROM();
-  const { image, checksumOffset, dataLength } = buildEsp32Image({ chipId: chip.IMAGE_CHIP_ID });
+  const { image, checksumOffset, dataLength } = await buildEsp32Image({ chipId: chip.IMAGE_CHIP_ID });
   const flip = (idx) => {
     const copy = new Uint8Array(image);
     copy[idx] ^= 0xff;
@@ -201,7 +200,7 @@ test("writeFlash runs _updateImageFlashParams before 4-byte padding and aborts o
   loader.flashBlock = async (block) => { chunks.push(new Uint8Array(block)); };
   loader.flashFinish = async () => {};
 
-  const { image } = buildEsp32Image({ chipId: chip.IMAGE_CHIP_ID });
+  const { image } = await buildEsp32Image({ chipId: chip.IMAGE_CHIP_ID });
   const truncatedBy2 = image.slice(0, image.length - 2);
   await loader.writeFlash({
     fileArray: [{ address: chip.BOOTLOADER_FLASH_OFFSET, data: truncatedBy2 }],
@@ -233,7 +232,7 @@ test("loadFirmwareImage rejects short buffers with ESPError and _updateImageFlas
   );
 
   const { loader, logs } = makeLoader(chip);
-  const { image } = buildEsp32Image({ chipId: chip.IMAGE_CHIP_ID });
+  const { image } = await buildEsp32Image({ chipId: chip.IMAGE_CHIP_ID });
   const originalDigest = crypto.subtle.digest;
   crypto.subtle.digest = async () => { throw new TypeError("crypto unavailable"); };
   try {
