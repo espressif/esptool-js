@@ -2014,8 +2014,8 @@ export class ESPLoader {
       }
       let seq = 0;
       let bytesSent = 0;
-      // Progress is reported in image bytes, not compressed bytes, so that
-      // written/total match the file and the flash offsets being written.
+      // Progress is reported in uncompressed prepared-image bytes, not compressed
+      // bytes, so written/total match the flash offsets being written.
       const totalBytes = uncsize;
       if (options.reportProgress) options.reportProgress(i, 0, totalBytes);
 

@@ -43,6 +43,9 @@ export interface FlashOptions {
 
   /**
    * A function to report the progress of the flashing operation (optional).
+   * `written` and `total` are uncompressed prepared-image bytes, whether or not
+   * `compress` is enabled. `total` is the image length after flash-parameter
+   * updates and 4-byte padding.
    * @type {(fileIndex: number, written: number, total: number) => void}
    */
   reportProgress?: (fileIndex: number, written: number, total: number) => void;
